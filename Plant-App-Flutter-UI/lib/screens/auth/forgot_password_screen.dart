@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/screens/auth/email_sent_screen.dart';
 import 'package:urbangreen/services/auth_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -137,16 +138,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                           prefixIcon: Icon(Icons.email_outlined),
                           hintText: 'name@example.com',
                         ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter your email';
-                          }
-                          final emailRegex = RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,4}$');
-                          if (!emailRegex.hasMatch(value.trim())) {
-                            return 'Please enter a valid email address';
-                          }
-                          return null;
-                        },
+                        validator: FormValidators.validateEmail,
                       ),
                     ],
                   ),

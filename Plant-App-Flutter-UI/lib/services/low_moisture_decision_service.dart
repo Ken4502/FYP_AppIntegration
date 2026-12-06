@@ -2,11 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:urbangreen/models/iot_device_model.dart';
 import 'package:urbangreen/models/plant_model.dart';
+import 'package:urbangreen/screens/garden/plant_detail_screen.dart';
 import 'package:urbangreen/screens/iot/low_moisture_decision_screen.dart';
 import 'package:urbangreen/services/iot_hybrid_connectivity_service.dart';
 import 'package:urbangreen/services/plant_service.dart';
 import 'package:urbangreen/services/weather_service.dart';
 import 'package:urbangreen/services/platform/web_hardware_bridge.dart';
+import 'package:urbangreen/services/iot_presence_watchdog_service.dart';
 
 class LowMoistureAlertEvent {
   final IotDevice device;
@@ -38,25 +40,31 @@ class LowMoistureDecisionService {
 
     // Register native notification click callback
     WebHardwareBridge.setNotificationTapCallback((payload) {
+      final action = payload['action']?.toString() ?? 'low_moisture_decision';
       final deviceId = payload['deviceId']?.toString() ?? '';
       final plantId = payload['plantId']?.toString() ?? '';
-      _handleNotificationTap(deviceId: deviceId, plantId: plantId);
+      _handleNotificationTap(deviceId: deviceId, plantId: plantId, action: action);
     });
 
     // Check if the app was launched by tapping a notification
     _checkPendingIntent();
   }
 
+  void checkPendingNotification() {
+    _checkPendingIntent();
+  }
+
   void _checkPendingIntent() async {
     final payload = await WebHardwareBridge.getPendingNotificationPayload();
     if (payload != null) {
+      final action = payload['action']?.toString() ?? 'low_moisture_decision';
       final deviceId = payload['deviceId']?.toString() ?? '';
       final plantId = payload['plantId']?.toString() ?? '';
-      _handleNotificationTap(deviceId: deviceId, plantId: plantId);
+      _handleNotificationTap(deviceId: deviceId, plantId: plantId, action: action);
     }
   }
 
-  void _handleNotificationTap({required String deviceId, required String plantId}) {
+  void _handleNotificationTap({required String deviceId, required String plantId, String action = 'low_moisture_decision'}) {
     final iotService = IotHybridConnectivityService();
     final plantService = PlantService();
 
@@ -65,9 +73,13 @@ class LowMoistureDecisionService {
       final matches = iotService.connectedIotDevices.where((d) => d.id == deviceId);
       if (matches.isNotEmpty) {
         device = matches.first;
+      } else {
+        device = IotPresenceWatchdogService().getDevice(deviceId);
       }
     }
-    device ??= iotService.connectedIotDevices.isNotEmpty ? iotService.connectedIotDevices.first : null;
+    device ??= iotService.connectedIotDevices.isNotEmpty
+        ? iotService.connectedIotDevices.first
+        : (IotPresenceWatchdogService().monitoredDevices.isNotEmpty ? IotPresenceWatchdogService().monitoredDevices.first : null);
 
     Plant? plant;
     if (plantId.isNotEmpty) {
@@ -83,6 +95,16 @@ class LowMoistureDecisionService {
       }
     }
 
+    if (action == 'plant_reminder' && plant != null) {
+      _openPlantDetails(plant);
+      return;
+    }
+
+    if ((action == 'auto_water_started' || action == 'auto_water_completed') && plant != null) {
+      _openPlantDetails(plant);
+      return;
+    }
+
     // Guardrail: If no real plant is linked or if the notification was a pairing / online event,
     // NEVER fabricate a fake specimen or force open the plant hydration decision screen!
     if (plant == null || device == null) {
@@ -91,6 +113,36 @@ class LowMoistureDecisionService {
     }
 
     openDecisionScreen(device: device, plant: plant);
+  }
+
+  void _openPlantDetails(Plant plant) {
+    final targetContext = navigatorKey?.currentContext;
+    if (targetContext != null) {
+      Navigator.push(
+        targetContext,
+        MaterialPageRoute(
+          builder: (_) => PlantDetailScreen(
+            plant: plant,
+            onUpdate: (updated) => PlantService().updatePlant(updated),
+            onDelete: (p) => PlantService().deletePlant(plant.id),
+          ),
+        ),
+      );
+    } else if (navigatorKey?.currentState != null) {
+      navigatorKey!.currentState!.push(
+        MaterialPageRoute(
+          builder: (_) => PlantDetailScreen(
+            plant: plant,
+            onUpdate: (updated) => PlantService().updatePlant(updated),
+            onDelete: (p) => PlantService().deletePlant(plant.id),
+          ),
+        ),
+      );
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openPlantDetails(plant);
+      });
+    }
   }
 
   Future<void> dispatchLowMoistureAlert({
@@ -125,18 +177,25 @@ class LowMoistureDecisionService {
       return;
     }
 
-    final int critMin = plant.criticalMinMoisture;
-    final int optMin = plant.optimalMinMoisture;
-    final int overwaterMax = plant.overwaterMaxMoisture;
     final String plantName = plant.name;
 
-    // Check weather forecast for outdoor plant
+    // Check weather forecast for outdoor plant & resolved plant moisture zones
     final weather = WeatherService().currentWeather;
     final bool isOutdoor = plant.isOutdoor;
-    final bool willRainToday = isOutdoor && (weather?.isRainGuardActive ?? false);
+    final bool willRainToday = isOutdoor && ((weather?.willRainToday ?? false) || (weather?.isRainGuardActive ?? false));
 
-    // CASE A: OVERWATERED ALERT (Soil saturated beyond maximum safe threshold)
-    if (currentMoisture > overwaterMax) {
+    final int wiltingBoundary = plant.criticalMinMoisture; // default 10 -> 0-9% wilting
+    final int wiltingMax = wiltingBoundary - 1;            // default 9
+    final int thirstyBoundary = plant.optimalMinMoisture;  // default 25 -> 10-24% thirsty
+    final int thirstyMax = thirstyBoundary - 1;            // default 24
+    final int optimalMax = plant.optimalMaxMoisture;       // default 79
+    final int overwaterMin = plant.overwaterMaxMoisture;   // default 80 -> 80-100% overwater
+    final int hydratedTarget = (70 >= thirstyBoundary && 70 <= optimalMax)
+        ? 70
+        : ((thirstyBoundary + optimalMax) ~/ 2).clamp(thirstyBoundary, optimalMax);
+
+    // CASE A: OVERWATERED ALERT (Soil saturated at overwaterMin% to 100%)
+    if (currentMoisture >= overwaterMin) {
       final now = DateTime.now();
       final lastTime = _lastAlertTimes['${device.id}_overwater'];
       if (!force && lastTime != null && now.difference(lastTime).inMinutes < 15) {
@@ -146,7 +205,7 @@ class LowMoistureDecisionService {
 
       await WebHardwareBridge.showNativeNotification(
         title: '⚠️ Overwater Warning: $plantName',
-        body: 'Soil moisture is saturated at $currentMoisture% (exceeds $overwaterMax% limit). Risk of root rot. Cease watering and ensure drainage.',
+        body: 'Soil moisture is saturated at $currentMoisture% (exceeds $overwaterMin% limit). Risk of root rot. Cease watering and ensure drainage.',
         deviceId: device.id,
         plantId: plant.id,
       );
@@ -161,15 +220,13 @@ class LowMoistureDecisionService {
     }
 
     // CASE B: OUTDOOR PLANT + RAIN EXPECTED TODAY
-    // "if it is outdoor, if it will rain today, only ensure the soil is at bare minimum moisture to maintain the plant"
-    // "if it is going to rain today, only alert user when it is absolutely below minimum level"
     if (willRainToday) {
-      if (currentMoisture >= critMin && !force) {
+      if (currentMoisture > wiltingMax && !force) {
         // Soil is above critical wilting point, and rain will naturally hydrate it today!
         return;
       }
 
-      // Soil is strictly below critical minimum: Emergency wilting alert!
+      // Soil is strictly wiltingMax or below (wilting): Emergency wilting alert!
       final now = DateTime.now();
       final lastTime = _lastAlertTimes[device.id];
       if (!force && lastTime != null && now.difference(lastTime).inMinutes < 15) {
@@ -178,8 +235,8 @@ class LowMoistureDecisionService {
       _lastAlertTimes[device.id] = now;
 
       await WebHardwareBridge.showNativeNotification(
-        title: '🚨 Critical Drought Alert: $plantName',
-        body: 'Soil moisture is down to $currentMoisture% (below survival threshold $critMin%). Rain is expected today, but an emergency pulse is needed to protect root viability.',
+        title: '🚨 Critical Wilting Alert: $plantName',
+        body: 'Soil moisture is down to $currentMoisture% (wilting <= $wiltingMax%). Rain is forecast soon! Tap to decide if you want to hydrate to $wiltingBoundary% minimum or wait for rain.',
         deviceId: device.id,
         plantId: plant.id,
       );
@@ -193,10 +250,9 @@ class LowMoistureDecisionService {
       return;
     }
 
-    // CASE C: INDOOR PLANT OR NO RAIN TODAY
-    // "if it is not going to rain or the plant is indoor, tell user when it is nearing the dryer side of the spectrum"
-    final int lowThreshold = optMin;
-    if (currentMoisture >= lowThreshold && !force) {
+    // CASE C: ANY OTHER TIMES (NO RAIN TODAY, OR INDOOR PLANT)
+    if (currentMoisture > thirstyMax && !force) {
+      // Soil moisture is in optimal range
       return;
     }
 
@@ -209,8 +265,8 @@ class LowMoistureDecisionService {
 
     // Fire native heads-up system notification (sound & banner)
     await WebHardwareBridge.showNativeNotification(
-      title: '💧 Soil Running Low: $plantName',
-      body: 'Soil moisture is at $currentMoisture% (nearing dry threshold $lowThreshold%). Tap to decide whether to water or snooze.',
+      title: '💧 Thirsty Alert: $plantName',
+      body: 'Soil moisture is down to $currentMoisture% (thirsty <= $thirstyMax%). No rain expected. Tap to water until at least $hydratedTarget% moisture or ignore.',
       deviceId: device.id,
       plantId: plant.id,
     );
@@ -267,6 +323,10 @@ class LowMoistureDecisionService {
           ),
         ),
       );
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        openDecisionScreen(device: device, plant: targetPlant);
+      });
     }
   }
 

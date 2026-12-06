@@ -5,6 +5,7 @@ import 'package:urbangreen/screens/auth/forgot_password_screen.dart';
 import 'package:urbangreen/screens/auth/register_screen.dart';
 import 'package:urbangreen/screens/main/main_screen.dart';
 import 'package:urbangreen/services/auth_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -64,7 +65,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       await _authService.loginWithEmailOrUsername(
-        identifier: _usernameController.text,
+        identifier: _usernameController.text.trim(),
         password: _passwordController.text,
       );
       AuthService.setGuestMode(false);
@@ -218,12 +219,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             hintText: 'e.g. user@urbangreen.com',
                             prefixIcon: Icon(Icons.alternate_email, size: 20, color: Colors.grey.shade600),
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Please enter your email or username';
-                            }
-                            return null;
-                          },
+                          validator: FormValidators.validateLoginIdentifier,
                         ),
                         const SizedBox(height: 14),
 
@@ -248,12 +244,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               },
                             ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) {
-                              return 'Please enter your password';
-                            }
-                            return null;
-                          },
+                          validator: FormValidators.validatePassword,
                         ),
                         const SizedBox(height: 8),
 

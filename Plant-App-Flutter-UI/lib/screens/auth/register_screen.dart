@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/services/auth_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -39,8 +40,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       await _authService.registerWithEmailAndPassword(
-        email: _emailController.text,
-        username: _usernameController.text,
+        email: _emailController.text.trim(),
+        username: _usernameController.text.trim(),
         password: _passwordController.text,
       );
 
@@ -183,16 +184,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             labelText: 'Email Address',
                             prefixIcon: Icon(Icons.email_outlined, size: 20),
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Please enter your email';
-                            }
-                            final emailRegex = RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,4}$');
-                            if (!emailRegex.hasMatch(value.trim())) {
-                              return 'Please enter a valid email address';
-                            }
-                            return null;
-                          },
+                          validator: FormValidators.validateEmail,
                         ),
                         const SizedBox(height: 14),
 
@@ -204,18 +196,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             labelText: 'Username',
                             prefixIcon: Icon(Icons.person_outline, size: 20),
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Please enter your username';
-                            }
-                            if (value.trim().length < 3) {
-                              return 'Username must be at least 3 characters long';
-                            }
-                            if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(value.trim())) {
-                              return 'Letters, numbers, and underscores only';
-                            }
-                            return null;
-                          },
+                          validator: FormValidators.validateUsername,
                         ),
                         const SizedBox(height: 14),
 
@@ -239,15 +220,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               },
                             ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) {
-                              return 'Please enter your password';
-                            }
-                            if (value.length < 6) {
-                              return 'Password must be at least 6 characters long';
-                            }
-                            return null;
-                          },
+                          validator: (value) => FormValidators.validatePassword(value, isNewPassword: true),
                         ),
                         const SizedBox(height: 14),
 
@@ -271,15 +244,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               },
                             ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) {
-                              return 'Please retype your password';
-                            }
-                            if (value != _passwordController.text) {
-                              return 'Passwords do not match';
-                            }
-                            return null;
-                          },
+                          validator: (value) => FormValidators.validateConfirmPassword(value, _passwordController.text),
                         ),
                         const SizedBox(height: 24),
 

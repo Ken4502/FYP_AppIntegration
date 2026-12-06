@@ -10,6 +10,7 @@ import '../../services/plant_service.dart';
 import 'iot_activity_logs_screen.dart';
 import 'iot_details_screen.dart';
 import 'iot_setup_wizard_screen.dart';
+import '../support/support_faq_screen.dart';
 import '../../components/iot_connection_guide_sheet.dart';
 import '../../services/platform/web_hardware_bridge.dart';
 
@@ -1273,6 +1274,10 @@ class _IotManagementScreenState extends State<IotManagementScreen>
               ],
             ),
           ),
+          const SizedBox(height: 18),
+
+          // Customer Support & FAQ Button (below everything)
+          _buildCustomerSupportBannerButton(isDark),
         ],
       ),
     ),
@@ -1390,7 +1395,101 @@ class _IotManagementScreenState extends State<IotManagementScreen>
 
             // 5. Hub Management Tools Card
             _buildHubManagementCard(isDark),
+
+            const SizedBox(height: 18),
+
+            // 6. Customer Support & FAQ Entry Point (below everything)
+            _buildCustomerSupportBannerButton(isDark),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCustomerSupportBannerButton(bool isDark) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? kDarkCardColor : kSurfaceColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kPrimaryColor.withValues(alpha: 0.35), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const CustomerSupportFaqScreen(
+                  initialCategory: 'IoT Connection',
+                ),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: kPrimaryColor.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.support_agent_rounded, color: kPrimaryColor, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Customer Support & FAQ',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: isDark ? kDarkTextPrimary : kTextPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Browse IoT FAQs or submit a support ticket if your probe cannot connect',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? kDarkTextSecondary : kTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: kPrimaryColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Get Help',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

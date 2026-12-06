@@ -4,10 +4,13 @@ import 'package:urbangreen/components/standard_app_bar.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/screens/iot/iot_management_screen.dart';
 import 'package:urbangreen/screens/reports/plant_health_report_screen.dart';
+import 'package:urbangreen/screens/reports/species_distribution_report_screen.dart';
 import 'package:urbangreen/screens/reports/watering_report_screen.dart';
+import 'package:urbangreen/screens/reports/weather_advisory_report_screen.dart';
 import 'package:urbangreen/services/care_log_service.dart';
 import 'package:urbangreen/services/iot_hybrid_connectivity_service.dart';
 import 'package:urbangreen/services/plant_service.dart';
+import 'package:urbangreen/services/weather_service.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -20,6 +23,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   final PlantService _plantService = PlantService();
   final CareLogService _careLogService = CareLogService();
   final IotHybridConnectivityService _iotService = IotHybridConnectivityService();
+  final WeatherService _weatherService = WeatherService();
 
   @override
   Widget build(BuildContext context) {
@@ -47,8 +51,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
               (d) => d.id == plant.iotDeviceId,
               orElse: () => null,
             );
-            if (dev == null || (dev.moistureLevel ?? 0.5) >= 0.25) {
-              healthyCount++;
+            if (dev != null) {
+              if ((dev.moistureLevel ?? 0.5) >= 0.25) {
+                healthyCount++;
+              }
+            } else {
+              if (!plant.isWateringDue) {
+                healthyCount++;
+              }
             }
           }
           final int healthIndex = plants.isNotEmpty ? ((healthyCount / plants.length) * 100).round() : 100;
@@ -161,7 +171,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
                 const SizedBox(height: 12),
 
-                // Report 3: IoT Gateway
+                // Report 3: Botanical Species & Biodiversity
+                _buildReportCard(
+                  context,
+                  icon: Icons.category_outlined,
+                  iconColor: kPrimaryColor,
+                  title: 'Species Diversity & Spatial Allocation',
+                  subtitle: '${plants.map((p) => p.species.trim().toLowerCase()).toSet().length} unique species • Indoor/Outdoor ratio • Moisture zoning',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const SpeciesDistributionReportScreen()),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+
+                // Report 4: Microclimate & Transpiration Advisory
+                _buildReportCard(
+                  context,
+                  icon: Icons.wb_sunny_outlined,
+                  iconColor: const Color(0xFF0288D1),
+                  title: 'Microclimate & Transpiration Advisory',
+                  subtitle: 'Ambient climate correlation • Evaporative loss • Rain delay status',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const WeatherAdvisoryReportScreen()),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+
+                // Report 5: IoT Gateway
                 _buildReportCard(
                   context,
                   icon: Icons.sensors,
@@ -177,7 +219,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Report 4: Export Summary Card
+                // Report 6: Export Summary Card
                 Card(
                   color: isDark ? kDarkCardColor : kSurfaceColor,
                   shape: RoundedRectangleBorder(
@@ -244,6 +286,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void _exportBotanicalReport(BuildContext context, int healthIndex, int totalVolume) {
     final plants = _plantService.myPlants;
     final logs = _careLogService.wateringLogs;
+    final weather = _weatherService.currentWeather;
+
+    final uniqueSpeciesCount = plants.map((p) => p.species.trim().toLowerCase()).toSet().length;
+    final indoorCount = plants.where((p) => p.isIndoor).length;
+    final outdoorCount = plants.length - indoorCount;
 
     final buffer = StringBuffer();
     buffer.writeln('==============================================');
@@ -252,12 +299,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
     buffer.writeln('Generated: ${DateTime.now().toIso8601String().substring(0, 19)}');
     buffer.writeln('Garden Health Index: $healthIndex% Optimal');
     buffer.writeln('Total Specimens: ${plants.length}');
+    buffer.writeln('Unique Species Count: $uniqueSpeciesCount');
+    buffer.writeln('Spatial Allocation: $indoorCount Indoor / $outdoorCount Outdoor');
+    if (weather != null) {
+      buffer.writeln('Local Microclimate: ${weather.temperature.toStringAsFixed(1)}°C, ${weather.relativeHumidity}% RH, ${weather.weatherCondition}');
+      buffer.writeln('Precipitation Risk: ${weather.precipitationProbability}% (Rain Guard: ${weather.isRainGuardActive ? "Active" : "Normal"})');
+    }
     buffer.writeln('7-Day Hydration Volume: $totalVolume ml');
     buffer.writeln('----------------------------------------------');
     buffer.writeln('REGISTERED SPECIMENS:');
     for (int i = 0; i < plants.length; i++) {
       final p = plants[i];
-      buffer.writeln('${i + 1}. ${p.name} (${p.species}) - IoT Device: ${p.iotDeviceId ?? "None"}');
+      buffer.writeln('${i + 1}. ${p.name} (${p.species}) - ${p.isIndoor ? "Indoor" : "Outdoor"} - IoT Device: ${p.iotDeviceId ?? "None"}');
     }
     buffer.writeln('----------------------------------------------');
     buffer.writeln('RECENT HYDRATION LOGS (Last 5):');

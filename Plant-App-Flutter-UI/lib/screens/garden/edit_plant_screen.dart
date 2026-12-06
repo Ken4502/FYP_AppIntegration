@@ -4,6 +4,7 @@ import 'package:urbangreen/models/plant_model.dart';
 import 'package:urbangreen/models/plant_species_profile_model.dart';
 import 'package:urbangreen/services/plant_service.dart';
 import 'package:urbangreen/services/iot_firestore_service.dart';
+import 'package:urbangreen/services/plant_reminder_notification_service.dart';
 
 class EditPlantScreen extends StatefulWidget {
   final Plant plant;
@@ -32,7 +33,7 @@ class EditPlantScreenState extends State<EditPlantScreen> {
     _intervalController = TextEditingController(text: widget.plant.wateringIntervalDays.toString());
     _reminderTime = widget.plant.reminderTime;
     _reminderEnabled = widget.plant.reminderEnabled;
-    _environment = widget.plant.environment;
+    _environment = widget.plant.isIndoorOnly ? 'indoor' : widget.plant.environment;
   }
 
   @override
@@ -62,6 +63,7 @@ class EditPlantScreenState extends State<EditPlantScreen> {
 
     // Save directly to plant service (persists locally and syncs to Firestore)
     PlantService().updatePlant(updatedPlant);
+    PlantReminderNotificationService().checkReminders();
 
     // If plant has a linked IoT device, synchronize environment to device document in Firestore
     if (updatedPlant.iotDeviceId != null && updatedPlant.iotDeviceId!.isNotEmpty) {
@@ -170,6 +172,30 @@ class EditPlantScreenState extends State<EditPlantScreen> {
                       style: TextStyle(fontSize: 12, color: isDark ? kDarkTextSecondary : kTextSecondary),
                     ),
                     const SizedBox(height: 16),
+                    if (widget.plant.isIndoorOnly) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFCD34D)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.lock_outline_rounded, color: Color(0xFFB45309), size: 16),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${widget.plant.name} is classified as an Indoor-Only plant. It cannot tolerate heavy rain overflow or waterlogging, so the outdoor option is disabled.',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E), height: 1.3),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Row(
                       children: [
                         Expanded(
@@ -227,50 +253,69 @@ class EditPlantScreenState extends State<EditPlantScreen> {
                         Expanded(
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
-                            onTap: () => setState(() => _environment = 'outdoor'),
+                            onTap: widget.plant.isIndoorOnly
+                                ? () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('⚠️ ${widget.plant.name} is classified as Indoor Only. It cannot tolerate rainfall overflow or waterlogging.'),
+                                        backgroundColor: const Color(0xFFB45309),
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
+                                : () => setState(() => _environment = 'outdoor'),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 200),
                               padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
                               decoration: BoxDecoration(
-                                color: _environment == 'outdoor'
-                                    ? Colors.teal.withValues(alpha: isDark ? 0.25 : 0.12)
-                                    : (isDark ? kDarkSurfaceColor : kBackgroundColor),
+                                color: widget.plant.isIndoorOnly
+                                    ? (isDark ? kDarkSurfaceColor.withValues(alpha: 0.5) : Colors.grey.shade100)
+                                    : (_environment == 'outdoor'
+                                        ? Colors.teal.withValues(alpha: isDark ? 0.25 : 0.12)
+                                        : (isDark ? kDarkSurfaceColor : kBackgroundColor)),
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: _environment == 'outdoor'
-                                      ? Colors.teal
-                                      : (isDark ? kDarkBorderSubtle : kBorderSubtle),
-                                  width: _environment == 'outdoor' ? 2 : 1,
+                                  color: widget.plant.isIndoorOnly
+                                      ? (isDark ? kDarkBorderSubtle : Colors.grey.shade300)
+                                      : (_environment == 'outdoor'
+                                          ? Colors.teal
+                                          : (isDark ? kDarkBorderSubtle : kBorderSubtle)),
+                                  width: _environment == 'outdoor' && !widget.plant.isIndoorOnly ? 2 : 1,
                                 ),
                               ),
-                              child: Column(
-                                children: [
-                                  Icon(
-                                    Icons.park_rounded,
-                                    size: 26,
-                                    color: _environment == 'outdoor' ? Colors.teal : Colors.grey,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Outdoor',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                      color: _environment == 'outdoor'
-                                          ? Colors.teal
-                                          : (isDark ? kDarkTextPrimary : kTextPrimary),
+                              child: Opacity(
+                                opacity: widget.plant.isIndoorOnly ? 0.45 : 1.0,
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      widget.plant.isIndoorOnly ? Icons.lock_outline_rounded : Icons.park_rounded,
+                                      size: 26,
+                                      color: widget.plant.isIndoorOnly ? Colors.grey : (_environment == 'outdoor' ? Colors.teal : Colors.grey),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Exposed to weather',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: isDark ? kDarkTextSecondary : kTextSecondary,
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      widget.plant.isIndoorOnly ? 'Outdoor (Locked)' : 'Outdoor',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: widget.plant.isIndoorOnly
+                                            ? Colors.grey
+                                            : (_environment == 'outdoor'
+                                                ? Colors.teal
+                                                : (isDark ? kDarkTextPrimary : kTextPrimary)),
+                                      ),
                                     ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      widget.plant.isIndoorOnly ? 'Rain-sensitive' : 'Exposed to weather',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: isDark ? kDarkTextSecondary : kTextSecondary,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -358,62 +403,70 @@ class EditPlantScreenState extends State<EditPlantScreen> {
                     const SizedBox(height: 14),
 
                     // 4-Tier Range Visualizer
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isDark ? kDarkSurfaceColor : kBackgroundColor,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: isDark ? kDarkBorderSubtle : kBorderSubtle),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
+                    Builder(
+                      builder: (context) {
+                        final int p1 = widget.plant.criticalMinMoisture;
+                        final int p2 = widget.plant.optimalMinMoisture;
+                        final int p3Max = widget.plant.optimalMaxMoisture;
+                        final int p3 = widget.plant.overwaterMaxMoisture;
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isDark ? kDarkSurfaceColor : kBackgroundColor,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: isDark ? kDarkBorderSubtle : kBorderSubtle),
+                          ),
+                          child: Column(
                             children: [
-                              _buildSpectrumSegment(
-                                label: 'Wilting',
-                                range: '<${_currentProfile.criticalMinMoisture}%',
-                                color: const Color(0xFFDC2626),
-                                flex: 1,
+                              Row(
+                                children: [
+                                  _buildSpectrumSegment(
+                                    label: 'Wilting',
+                                    range: '0-${p1 - 1}%',
+                                    color: const Color(0xFFDC2626),
+                                    flex: 1,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  _buildSpectrumSegment(
+                                    label: 'Thirsty',
+                                    range: '$p1-${p2 - 1}%',
+                                    color: const Color(0xFFD97706),
+                                    flex: 2,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  _buildSpectrumSegment(
+                                    label: 'Optimal',
+                                    range: '$p2-$p3Max%',
+                                    color: const Color(0xFF16A34A),
+                                    flex: 3,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  _buildSpectrumSegment(
+                                    label: 'Overwater',
+                                    range: '$p3-100%',
+                                    color: const Color(0xFFDC2626),
+                                    flex: 1,
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 4),
-                              _buildSpectrumSegment(
-                                label: 'Thirsty',
-                                range: '${_currentProfile.criticalMinMoisture}-${_currentProfile.optimalMinMoisture}%',
-                                color: const Color(0xFFD97706),
-                                flex: 2,
-                              ),
-                              const SizedBox(width: 4),
-                              _buildSpectrumSegment(
-                                label: 'Optimal',
-                                range: '${_currentProfile.optimalMinMoisture}-${_currentProfile.optimalMaxMoisture}%',
-                                color: const Color(0xFF16A34A),
-                                flex: 3,
-                              ),
-                              const SizedBox(width: 4),
-                              _buildSpectrumSegment(
-                                label: 'Overwater',
-                                range: '>${_currentProfile.overwaterMaxMoisture}%',
-                                color: const Color(0xFFDC2626),
-                                flex: 1,
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Healthy: $p2% - $p3Max%',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF16A34A)),
+                                  ),
+                                  Text(
+                                    'Overwater: >=$p3%',
+                                    style: TextStyle(fontSize: 11, color: isDark ? kDarkTextSecondary : kTextSecondary),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Healthy: ${_currentProfile.optimalMinMoisture}% - ${_currentProfile.optimalMaxMoisture}%',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF16A34A)),
-                              ),
-                              Text(
-                                'Max Safe: ${_currentProfile.overwaterMaxMoisture}%',
-                                style: TextStyle(fontSize: 11, color: isDark ? kDarkTextSecondary : kTextSecondary),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 10),
                     Text(

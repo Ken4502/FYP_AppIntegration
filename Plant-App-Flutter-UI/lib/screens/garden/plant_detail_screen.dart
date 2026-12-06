@@ -11,6 +11,7 @@ import 'package:urbangreen/services/care_log_service.dart';
 import 'package:urbangreen/services/iot_firestore_service.dart';
 import 'package:urbangreen/services/iot_hybrid_connectivity_service.dart';
 import 'package:urbangreen/services/plant_service.dart';
+import 'package:urbangreen/services/plant_reminder_notification_service.dart';
 
 class PlantDetailScreen extends StatefulWidget {
   final Plant plant;
@@ -105,6 +106,16 @@ class PlantDetailScreenState extends State<PlantDetailScreen> {
   }
 
   void _togglePlantEnvironment() async {
+    if (_plant.isIndoorOnly) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('⚠️ ${_plant.name} is classified as Indoor Only. It cannot tolerate rainfall overflow or waterlogging.'),
+          backgroundColor: const Color(0xFFB45309),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     final nextEnv = _plant.isIndoor ? 'outdoor' : 'indoor';
     final updatedPlant = _plant.copyWith(environment: nextEnv);
     setState(() {
@@ -394,32 +405,40 @@ class PlantDetailScreenState extends State<PlantDetailScreen> {
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                 decoration: BoxDecoration(
-                                  color: _plant.isIndoor ? const Color(0xFF1E3A8A) : const Color(0xFF14532D),
+                                  color: _plant.isIndoorOnly
+                                      ? const Color(0xFF475569)
+                                      : (_plant.isIndoor ? const Color(0xFF1E3A8A) : const Color(0xFF14532D)),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      _plant.isIndoor ? Icons.home_rounded : Icons.park_rounded,
+                                      _plant.isIndoorOnly
+                                          ? Icons.lock_outline_rounded
+                                          : (_plant.isIndoor ? Icons.home_rounded : Icons.park_rounded),
                                       size: 11,
                                       color: Colors.white,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      _plant.isIndoor ? 'Indoor' : 'Outdoor',
+                                      _plant.isIndoorOnly
+                                          ? 'Indoor Only'
+                                          : (_plant.isIndoor ? 'Indoor' : 'Outdoor'),
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    const SizedBox(width: 4),
-                                    const Icon(
-                                      Icons.swap_horiz_rounded,
-                                      size: 12,
-                                      color: Colors.white70,
-                                    ),
+                                    if (!_plant.isIndoorOnly) ...[
+                                      const SizedBox(width: 4),
+                                      const Icon(
+                                        Icons.swap_horiz_rounded,
+                                        size: 12,
+                                        color: Colors.white70,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -1217,6 +1236,7 @@ class PlantDetailScreenState extends State<PlantDetailScreen> {
                           );
                           _plantService.updatePlant(updated);
                           widget.onUpdate(updated);
+                          PlantReminderNotificationService().checkReminders();
                           setState(() {
                             _plant = updated;
                           });

@@ -41,7 +41,7 @@ class IotDeviceConfig {
     this.isAlertEnabled = true,
   })  : speciesProfile = speciesProfile ?? PlantSpeciesProfile.defaultProfile,
         customLowThreshold = customLowThreshold ?? (speciesProfile?.lowMoistureThreshold ?? 25),
-        customHighThreshold = customHighThreshold ?? (speciesProfile?.highMoistureThreshold ?? 45),
+        customHighThreshold = customHighThreshold ?? (speciesProfile?.highMoistureThreshold ?? 70),
         lastSyncedAt = lastSyncedAt ?? DateTime.now();
 
   /// Reset connection preferences

@@ -303,5 +303,128 @@ void main() {
       expect(res.watering.isDetected, isTrue);
       expect(res.watering.statusLabel, contains('Overwatering'));
     });
+
+    test('PlantDiagnosisResponse parses dynamic_summary, category_comments, and category_visuals with cached visualBytes', () {
+      // 1x1 transparent/red test PNG in base64
+      const testBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+      final json = {
+        'status': 'success',
+        'is_plant': true,
+        'inference_time_ms': 120.5,
+        'disease_available': true,
+        'species': {
+          'name': 'Red Aglaonema (Chinese Evergreen)',
+          'confidence': 0.94,
+          'detected_mode': 'Botanical Identification',
+          'top_candidates': [],
+        },
+        'diagnosis': {
+          'condition_name': 'Healthy Foliage',
+          'category': 'Healthy',
+          'is_healthy': true,
+          'confidence': 95.0,
+          'severity': 'None',
+        },
+        'spots': {
+          'has_spots': false,
+          'spots_count': 0,
+          'infected_area_pct': 0.0,
+          'status_message': 'No spots',
+        },
+        'co_alerts': [],
+        'care_guide': {
+          'plant_name': 'Red Aglaonema',
+          'condition_name': 'Healthy',
+          'is_healthy': true,
+          'severity': 'None',
+          'category': 'Healthy',
+          'summary': 'Standard care guide',
+        },
+        'predictions': [],
+        'dynamic_summary': 'Specimen exhibits healthy foliage with 0 lesions and optimal turgidity across 100% leaf area.',
+        'category_comments': {
+          'microorganism': 'Clean foliage with 0 bacterial or fungal pathogen colonies.',
+          'rust': 'Zero necrotic pustules observed on leaf surfaces.',
+          'watering': 'Hydration equilibrium maintained; turgid foliar cells with 0 wilting.',
+        },
+        'category_visuals': {
+          'microorganism': testBase64,
+          'rust': testBase64,
+          'watering': testBase64,
+          'healthy': testBase64,
+        },
+      };
+
+      final response = PlantDiagnosisResponse.fromJson(json);
+
+      expect(response.dynamicSummary, equals('Specimen exhibits healthy foliage with 0 lesions and optimal turgidity across 100% leaf area.'));
+      expect(response.categoryComments['microorganism'], contains('Clean foliage'));
+      expect(response.categoryVisuals['rust'], equals(testBase64));
+
+      // Check category items enrichment
+      final micro = response.multiCategory.microorganism;
+      expect(micro.summary, equals('Clean foliage with 0 bacterial or fungal pathogen colonies.'));
+      expect(micro.visualBase64, equals(testBase64));
+      expect(micro.visualBytes, isNotNull);
+      expect(micro.visualBytes!.isNotEmpty, isTrue);
+
+      final rust = response.multiCategory.rust;
+      expect(rust.summary, equals('Zero necrotic pustules observed on leaf surfaces.'));
+      expect(rust.visualBase64, equals(testBase64));
+      expect(rust.visualBytes, isNotNull);
+
+      final watering = response.multiCategory.watering;
+      expect(watering.summary, equals('Hydration equilibrium maintained; turgid foliar cells with 0 wilting.'));
+      expect(watering.visualBase64, equals(testBase64));
+      expect(watering.visualBytes, isNotNull);
+    });
+
+    test('PlantDiagnosisResponse maintains null-safe backward compatibility when new visual fields are omitted', () {
+      final json = {
+        'status': 'success',
+        'is_plant': true,
+        'inference_time_ms': 80.0,
+        'disease_available': true,
+        'species': {
+          'name': 'Monstera deliciosa',
+          'confidence': 0.91,
+          'detected_mode': 'Botanical Identification',
+          'top_candidates': [],
+        },
+        'diagnosis': {
+          'condition_name': 'Healthy Foliage',
+          'category': 'Healthy',
+          'is_healthy': true,
+          'confidence': 92.0,
+          'severity': 'None',
+        },
+        'spots': {
+          'has_spots': false,
+          'spots_count': 0,
+          'infected_area_pct': 0.0,
+          'status_message': 'No spots',
+        },
+        'co_alerts': [],
+        'care_guide': {
+          'plant_name': 'Monstera',
+          'condition_name': 'Healthy',
+          'is_healthy': true,
+          'severity': 'None',
+          'category': 'Healthy',
+          'summary': 'Healthy plant.',
+        },
+        'predictions': [],
+      };
+
+      final response = PlantDiagnosisResponse.fromJson(json);
+
+      expect(response.dynamicSummary, isNull);
+      expect(response.categoryComments, isEmpty);
+      expect(response.categoryVisuals, isEmpty);
+      expect(response.multiCategory.microorganism.visualBase64, isNull);
+      expect(response.multiCategory.microorganism.visualBytes, isNull);
+      expect(response.multiCategory.microorganism.summary, isNotEmpty);
+    });
   });
 }

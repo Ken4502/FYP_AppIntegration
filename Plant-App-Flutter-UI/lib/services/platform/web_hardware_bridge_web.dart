@@ -48,6 +48,7 @@ class WebHardwareBridge {
     required String body,
     String? deviceId,
     String? plantId,
+    String? action,
   }) async {
     try {
       if (html.Notification.permission == 'granted') {

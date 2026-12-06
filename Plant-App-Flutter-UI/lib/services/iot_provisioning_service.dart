@@ -115,7 +115,7 @@ class IotProvisioningService {
     required String deviceId,
     required String ssid,
     required String password,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     try {
       // 1. Pre-setup in Firestore while phone still has internet
@@ -215,7 +215,7 @@ class IotProvisioningService {
     required String setupToken,
     required String deviceId,
     String? ssid,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     final user = _auth.currentUser;
     final uid = user?.uid;
@@ -247,7 +247,7 @@ class IotProvisioningService {
         completer.complete(
           ProvisioningResult(
             isSuccess: true,
-            message: 'ESP32 successfully connected to Wi-Fi and synced with Cloud Firestore!',
+            message: 'Successfully connected! Please ensure your phone is connected to the internet and tap the built-in Refresh button on the dashboard to view your live probe.',
             deviceId: resolvedDeviceId,
             ip: ip,
             ssid: ssid,
@@ -270,7 +270,7 @@ class IotProvisioningService {
     }
 
     timeoutTimer = Timer(timeout, () {
-      handleFailure('Connection verification timed out after ${timeout.inSeconds} seconds. Please ensure the probe is powered on and within router range.');
+      handleFailure('Connection timed out. Please reconnect your phone to the ESP32 hotspot (ESP32_Plant_Irrigation) and try again.');
     });
 
     // Helper to evaluate device data
@@ -491,7 +491,7 @@ class IotProvisioningService {
         'mode': 'MANUAL',
         'autoWaterEnabled': false, // Watering turned OFF by default!
         'lowThreshold': 25,
-        'highThreshold': 65, // Standard optimal target (65%)
+        'highThreshold': 70, // Standard optimal target (70% minimum)
         'moisturePercent': 0.0,
         'rawADC': 4095,
         'isPumpRunning': false,

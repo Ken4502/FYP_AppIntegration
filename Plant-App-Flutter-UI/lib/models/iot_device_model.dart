@@ -1,6 +1,28 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class IotDevice {
+  /// In-memory registry tracking real-time telemetry arrival from Firestore snapshots or local HTTP
+  static final Map<String, DateTime> _liveSignalTimes = {};
+  static DateTime _appSessionStartTime = DateTime.now();
+
+  /// Records that live telemetry was just received for a device
+  static void recordLiveSignal(String deviceId) {
+    if (deviceId.isEmpty) return;
+    _liveSignalTimes[deviceId] = DateTime.now();
+  }
+
+  /// Returns the most recent live telemetry arrival timestamp for a device
+  static DateTime? getLiveSignalTime(String deviceId) => _liveSignalTimes[deviceId];
+
+  /// Whether the app is currently within its initial startup grace window (25 seconds)
+  static bool get isWithinStartupGrace =>
+      DateTime.now().difference(_appSessionStartTime).inSeconds < 25;
+
+  /// Resets the startup grace timer
+  static void resetStartupGrace() {
+    _appSessionStartTime = DateTime.now();
+  }
+
   final String id;
   String name;
   String? userId;
@@ -28,6 +50,10 @@ class IotDevice {
   // Threshold Configuration
   int lowMoistureThreshold; // in percent (e.g. 25)
   int highMoistureThreshold; // in percent (e.g. 60)
+  int? customCriticalMinMoisture; // Custom Wilting/Thirsty split (default 10)
+  int? customOptimalMinMoisture;  // Custom Thirsty/Optimal split (default 25)
+  int? customOptimalMaxMoisture;  // Custom Optimal max (default 79)
+  int? customOverwaterMaxMoisture; // Custom Optimal/Overwater split (default 80)
 
   // Low Moisture Notification & Decision Configuration
   bool lowMoistureAlertEnabled;
@@ -97,7 +123,11 @@ class IotDevice {
     this.lastWateredAt,
     this.lowMoistureAlertEnabled = true,
     this.lowMoistureThreshold = 25,
-    this.highMoistureThreshold = 60,
+    this.highMoistureThreshold = 70,
+    this.customCriticalMinMoisture,
+    this.customOptimalMinMoisture,
+    this.customOptimalMaxMoisture,
+    this.customOverwaterMaxMoisture,
     this.lowMoistureIgnoredUntil,
     this.lowMoistureAlwaysIgnored = false,
     this.linkedPlantId,
@@ -116,7 +146,12 @@ class IotDevice {
   bool get isOnline {
     if (systemState == 'OFFLINE') return false;
     final now = DateTime.now();
-    return now.difference(lastSeen).inSeconds < 90;
+    final liveSignal = getLiveSignalTime(id);
+    final effectiveLastSeen = (liveSignal != null && liveSignal.isAfter(lastSeen))
+        ? liveSignal
+        : lastSeen;
+    return now.difference(effectiveLastSeen).inSeconds < 90 ||
+        (isWithinStartupGrace && systemState == 'CONNECTED_ONLINE');
   }
 
   /// Safe, normalized soil moisture percentage [0..100] regardless of representation
@@ -127,6 +162,9 @@ class IotDevice {
     }
     return (moistureLevel! * 100).round().clamp(0, 100);
   }
+
+  /// Current operating mode based on auto-watering configuration
+  String get mode => autoWaterEnabled ? 'AUTO' : 'MANUAL';
 
   /// Whether the ESP32 is currently in grace fallback hotspot mode due to lost Wi-Fi
   bool get isGraceHotspotActive => systemState == 'FALLBACK_HOTSPOT';
@@ -261,6 +299,11 @@ class IotDevice {
     bool? lowMoistureAlertEnabled,
     int? lowMoistureThreshold,
     int? highMoistureThreshold,
+    int? customCriticalMinMoisture,
+    int? customOptimalMinMoisture,
+    int? customOptimalMaxMoisture,
+    int? customOverwaterMaxMoisture,
+    bool clearCustomMoisture = false,
     DateTime? lowMoistureIgnoredUntil,
     bool? lowMoistureAlwaysIgnored,
     String? linkedPlantId,
@@ -307,6 +350,10 @@ class IotDevice {
       lowMoistureAlertEnabled: lowMoistureAlertEnabled ?? this.lowMoistureAlertEnabled,
       lowMoistureThreshold: lowMoistureThreshold ?? this.lowMoistureThreshold,
       highMoistureThreshold: highMoistureThreshold ?? this.highMoistureThreshold,
+      customCriticalMinMoisture: clearCustomMoisture ? null : (customCriticalMinMoisture ?? this.customCriticalMinMoisture),
+      customOptimalMinMoisture: clearCustomMoisture ? null : (customOptimalMinMoisture ?? this.customOptimalMinMoisture),
+      customOptimalMaxMoisture: clearCustomMoisture ? null : (customOptimalMaxMoisture ?? this.customOptimalMaxMoisture),
+      customOverwaterMaxMoisture: clearCustomMoisture ? null : (customOverwaterMaxMoisture ?? this.customOverwaterMaxMoisture),
       lowMoistureIgnoredUntil: lowMoistureIgnoredUntil ?? this.lowMoistureIgnoredUntil,
       lowMoistureAlwaysIgnored: lowMoistureAlwaysIgnored ?? this.lowMoistureAlwaysIgnored,
       linkedPlantId: linkedPlantId ?? this.linkedPlantId,
@@ -332,117 +379,105 @@ class IotDevice {
     return 'Location Not Bound';
   }
 
+  int _resolveWiltingBoundary(dynamic plant) {
+    if (plant != null && plant.criticalMinMoisture is int) {
+      return plant.criticalMinMoisture as int;
+    }
+    return customCriticalMinMoisture ?? 10;
+  }
+
+  int _resolveOptimalMinBoundary(dynamic plant) {
+    if (plant != null && plant.optimalMinMoisture is int) {
+      return plant.optimalMinMoisture as int;
+    }
+    return customOptimalMinMoisture ?? 25;
+  }
+
+  int _resolveOptimalMaxBoundary(dynamic plant) {
+    if (plant != null && plant.optimalMaxMoisture is int) {
+      return plant.optimalMaxMoisture as int;
+    }
+    if (customOptimalMaxMoisture != null) return customOptimalMaxMoisture!;
+    if (customOverwaterMaxMoisture != null) return customOverwaterMaxMoisture! - 1;
+    return 79;
+  }
+
+  int _resolveSafeHydrateTarget(dynamic plant) {
+    final int optMin = _resolveOptimalMinBoundary(plant);
+    final int optMax = _resolveOptimalMaxBoundary(plant);
+    if (70 >= optMin && 70 <= optMax) return 70;
+    return ((optMin + optMax) ~/ 2).clamp(optMin, optMax);
+  }
+
   /// Calculates dynamic soil moisture target based on indoor/outdoor setting and live weather metrics.
   int calculateDynamicTargetMoisture(dynamic weatherData, {dynamic plant}) {
     final bool effectiveIndoor = (plant != null && plant.isIndoor is bool)
         ? (plant.isIndoor as bool)
         : isIndoor;
 
-    if (effectiveIndoor || weatherData == null) {
-      return highMoistureThreshold; // Default ~60-65%
-    }
+    final bool willRain = (weatherData != null && ((weatherData.isRainGuardActive == true) || (weatherData.isRaining == true) || (weatherData.willRainToday == true)));
 
-    final bool isRainGuard = (weatherData.isRainGuardActive as bool? ?? false);
-    if (isRainGuard) {
-      return 50; // Relaxed target to let natural rainfall hydrate without pump
+    if (!effectiveIndoor && willRain) {
+      return _resolveWiltingBoundary(plant); // Survival pulse minimum while awaiting rain (default 10%)
     }
-
-    final double temp = (weatherData.temperature as num?)?.toDouble() ?? 28.0;
-    final int humidity = (weatherData.relativeHumidity as num?)?.toInt() ?? 65;
-
-    if (temp >= 32.0 || humidity <= 45) {
-      // Hot and dry -> boost target cushion to counteract rapid evaporation
-      return (highMoistureThreshold + 5).clamp(65, 80);
-    }
-    if (temp <= 24.0 || humidity >= 80) {
-      // Cool and humid -> relax target to avoid root sogginess
-      return (highMoistureThreshold - 5).clamp(45, 65);
-    }
-    return highMoistureThreshold;
+    return _resolveSafeHydrateTarget(plant); // Water until safe optimal moisture (default 70%)
   }
 
   /// Human-readable explanation of why the target moisture is configured this way.
   String getDynamicWateringExplanation(dynamic weatherData, {dynamic plant}) {
     final int target = calculateDynamicTargetMoisture(weatherData, plant: plant);
+    final int wiltingMax = _resolveWiltingBoundary(plant) - 1;
+    final int thirstyMax = _resolveOptimalMinBoundary(plant) - 1;
     final bool effectiveIndoor = (plant != null && plant.isIndoor is bool)
         ? (plant.isIndoor as bool)
         : isIndoor;
 
     if (effectiveIndoor) {
-      return '🏠 Indoor Environment: Soil moisture target is fixed at $target%. The plant is sheltered from outdoor rain, wind, and solar evaporation.';
+      return '🏠 Indoor Environment: Soil moisture target is at least $target%. The plant is sheltered from outdoor rain.';
     }
-    if (weatherData == null) {
-      return '🌿 Outdoor Environment: Standard smart watering target at $target%. Connect to local microclimate weather for dynamic adjustments.';
+    final bool willRain = (weatherData != null && ((weatherData.isRainGuardActive == true) || (weatherData.isRaining == true) || (weatherData.willRainToday == true)));
+    if (willRain) {
+      return '🌧️ Rain Forecast Today: Alert triggers only if soil is $wiltingMax% or below (wilting). You can hydrate to $target% survival minimum while awaiting rainfall.';
     }
-    final bool isRainGuard = (weatherData.isRainGuardActive as bool? ?? false);
-    if (isRainGuard) {
-      final rainAmt = (weatherData.rainAmount as num?)?.toDouble() ?? 0.0;
-      final precipProb = (weatherData.precipitationProbability as num?)?.toInt() ?? 0;
-      return '🌧️ Outdoor Dynamic Watering (Rain Guard Active): Natural rain detected ($rainAmt mm, $precipProb% chance). Target reduced to $target% to prevent root saturation.';
-    }
-    final double temp = (weatherData.temperature as num?)?.toDouble() ?? 28.0;
-    final int humidity = (weatherData.relativeHumidity as num?)?.toInt() ?? 65;
-    if (temp >= 32.0 || humidity <= 45) {
-      return '☀️ Outdoor Dynamic Watering (Heat Compensation): Hot weather (${temp.toStringAsFixed(1)}°C, $humidity% RH) causes rapid soil evaporation. Target boosted to $target% to protect roots.';
-    }
-    if (temp <= 24.0 || humidity >= 80) {
-      return '⛅ Outdoor Dynamic Watering (Cool & Humid): Low evaporation (${temp.toStringAsFixed(1)}°C, $humidity% RH). Target relaxed to $target% to prevent fungal dampness.';
-    }
-    final cond = weatherData.weatherCondition?.toString() ?? 'Moderate';
-    return '☀️ Outdoor Dynamic Watering (Balanced): Normal outdoor conditions (${temp.toStringAsFixed(1)}°C, $cond). Target set at $target%.';
+    return '☀️ Clear Weather / Dry Day: Target is to water until at least $target% moisture when soil drops to thirsty (<=$thirstyMax%).';
   }
 
   /// Calculates dynamic soil moisture alert trigger threshold.
-  /// Rule:
-  /// 1. Base on plant species criticalMinMoisture (e.g. 15%).
-  /// 2. If Outdoor:
-  ///    - When raining: Trigger ONLY below minimal moisture (e.g. 15%).
-  ///    - Other days (sunny/dry/wind): Trigger at minimal moisture + 10% (e.g. 25%).
-  /// 3. If Indoor:
-  ///    - Trigger at minimal moisture + 10% by default (e.g. 25%).
   int calculateDynamicAlertThreshold({dynamic plant, dynamic weatherData}) {
     if (!dynamicMoistureAlertEnabled) {
       return lowMoistureThreshold;
     }
-    final int baseMin = (plant != null && plant.criticalMinMoisture is int)
-        ? (plant.criticalMinMoisture as int)
-        : 15;
     final bool effectiveIndoor = (plant != null && plant.isIndoor is bool)
         ? (plant.isIndoor as bool)
         : isIndoor;
 
-    final int optMin = (plant != null && plant.optimalMinMoisture is int)
-        ? (plant.optimalMinMoisture as int)
-        : (baseMin + 5);
+    final bool willRain = (weatherData != null && ((weatherData.isRainGuardActive == true) || (weatherData.isRaining == true) || (weatherData.willRainToday == true)));
 
-    if (effectiveIndoor) {
-      return optMin.clamp(5, 50);
+    // When outdoor and rain is forecast today: only alert at <= (tCrit - 1)% (wilting, default 9%)
+    if (!effectiveIndoor && willRain) {
+      return _resolveWiltingBoundary(plant) - 1;
     }
-    final bool isRaining = (weatherData != null && (weatherData.isRainGuardActive == true || weatherData.isRaining == true));
-    if (isRaining) {
-      return baseMin.clamp(5, 50);
-    }
-    return optMin.clamp(5, 50);
+    // Any other times (no rain today, or indoor): alert at <= (tOptMin - 1)% (thirsty, default 24%)
+    return _resolveOptimalMinBoundary(plant) - 1;
   }
 
   String getDynamicAlertThresholdExplanation({dynamic plant, dynamic weatherData}) {
-    final int baseMin = (plant != null && plant.criticalMinMoisture is int)
-        ? (plant.criticalMinMoisture as int)
-        : 15;
-    final String plantName = plant?.name?.toString() ?? name;
-    final String species = plant?.species?.toString() ?? 'Monitored Specimen';
+    final int wiltingMax = _resolveWiltingBoundary(plant) - 1;
+    final int survivalTarget = _resolveWiltingBoundary(plant);
+    final int thirstyMax = _resolveOptimalMinBoundary(plant) - 1;
+    final int target = _resolveSafeHydrateTarget(plant);
     final bool effectiveIndoor = (plant != null && plant.isIndoor is bool)
         ? (plant.isIndoor as bool)
         : isIndoor;
+    final bool willRain = (weatherData != null && ((weatherData.isRainGuardActive == true) || (weatherData.isRaining == true) || (weatherData.willRainToday == true)));
 
+    if (!effectiveIndoor && willRain) {
+      return '🌧️ Outdoor Rain Forecast Alert: Rain is forecast today. Alert is set to $wiltingMax% (wilting) to let incoming rainfall hydrate naturally, while giving you the option to pulse to $survivalTarget% minimum.';
+    }
     if (effectiveIndoor) {
-      return '🏠 Sheltered Indoor Alert: $species ($plantName) has a baseline minimum of $baseMin%. Sheltered indoors, the alert is set to ${baseMin + 10}% (+10% safety buffer) so you are notified before dehydration.';
+      return '🏠 Sheltered Indoor Alert: Plant is indoors. Alert triggers at $thirstyMax% or below (thirsty) so you can water until at least $target% optimal moisture or ignore.';
     }
-    final bool isRaining = (weatherData != null && (weatherData.isRainGuardActive == true || weatherData.isRaining == true));
-    if (isRaining) {
-      return '🌧️ Outdoor Rain Guard Alert: Rain is detected or forecast today. Alert threshold is kept at $baseMin% (critical survival minimum) to allow natural rainfall to hydrate the plant without unnecessary alerts.';
-    }
-    return '☀️ Outdoor Clear Alert: $species ($plantName) has a baseline minimum of $baseMin%. On dry/clear days, alert triggers at ${baseMin + 10}% (+10% safety buffer) to protect roots against sun and wind transpiration.';
+    return '☀️ Outdoor Clear Weather Alert: Alert triggers when soil moisture drops to $thirstyMax% or below (thirsty) so you can water until at least $target% moisture or ignore.';
   }
 
   Map<String, dynamic> toMap() {
@@ -477,6 +512,10 @@ class IotDevice {
       'lowThreshold': lowMoistureThreshold,
       'highMoistureThreshold': highMoistureThreshold,
       'highThreshold': highMoistureThreshold,
+      'customCriticalMinMoisture': customCriticalMinMoisture,
+      'customOptimalMinMoisture': customOptimalMinMoisture,
+      'customOptimalMaxMoisture': customOptimalMaxMoisture,
+      'customOverwaterMaxMoisture': customOverwaterMaxMoisture,
       'lowMoistureIgnoredUntil': lowMoistureIgnoredUntil?.toIso8601String(),
       'lowMoistureAlwaysIgnored': lowMoistureAlwaysIgnored,
       'dynamicMoistureAlertEnabled': dynamicMoistureAlertEnabled,
@@ -542,10 +581,25 @@ class IotDevice {
     }
 
     // Robust parsing for timestamps
-    final lastSeen = _parseDateTime(map['lastSeen']) ?? DateTime.now();
+    DateTime lastSeen = _parseDateTime(map['lastSeen']) ?? DateTime.now();
     final lastReading = _parseDateTime(map['lastReadingAt'] ?? map['lastReading']);
     final lastWatered = _parseDateTime(map['lastWateredAt'] ?? map['lastWatered']);
     final ignoredUntil = _parseDateTime(map['lowMoistureIgnoredUntil']);
+
+    final devId = map['id'] as String? ?? (map['device'] as String? ?? 'ESP32-NODE-01');
+
+    // Self-Healing for Hardware Clock Drift / NTP Desynchronization:
+    // If a live signal was received in this session within the heartbeat window (90s),
+    // or if the app is within the initial startup grace window (25s) and systemState is CONNECTED_ONLINE,
+    // prioritize the confirmed live arrival time over a desynced hardware timestamp.
+    final liveSignal = getLiveSignalTime(devId);
+    if (liveSignal != null && DateTime.now().difference(liveSignal).inSeconds < 90) {
+      lastSeen = liveSignal;
+    } else if (isWithinStartupGrace &&
+               map['systemState'] == 'CONNECTED_ONLINE' &&
+               DateTime.now().difference(lastSeen).inSeconds > 90) {
+      lastSeen = DateTime.now();
+    }
 
     // Robust parsing for thresholds
     final lowThresh = (map['lowThreshold'] as num?)?.toInt() ??
@@ -553,7 +607,7 @@ class IotDevice {
         25;
     final highThresh = (map['highThreshold'] as num?)?.toInt() ??
         (map['highMoistureThreshold'] as num?)?.toInt() ??
-        60;
+        70;
 
     // Robust parsing for linked user accounts
     final rawLinked = map['linkedUserIds'];
@@ -597,6 +651,10 @@ class IotDevice {
       lowMoistureAlertEnabled: map['lowMoistureAlertEnabled'] as bool? ?? true,
       lowMoistureThreshold: lowThresh,
       highMoistureThreshold: highThresh,
+      customCriticalMinMoisture: (map['customCriticalMinMoisture'] as num?)?.toInt(),
+      customOptimalMinMoisture: (map['customOptimalMinMoisture'] as num?)?.toInt(),
+      customOptimalMaxMoisture: (map['customOptimalMaxMoisture'] as num?)?.toInt(),
+      customOverwaterMaxMoisture: (map['customOverwaterMaxMoisture'] as num?)?.toInt(),
       lowMoistureIgnoredUntil: ignoredUntil,
       lowMoistureAlwaysIgnored: map['lowMoistureAlwaysIgnored'] as bool? ?? false,
       dynamicMoistureAlertEnabled: map['dynamicMoistureAlertEnabled'] as bool? ?? true,

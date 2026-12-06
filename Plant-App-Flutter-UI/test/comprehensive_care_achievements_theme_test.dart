@@ -89,7 +89,9 @@ void main() {
   });
 
   group('Achievement Unlock Logic & Progression Matrix (30 Test Profiles)', () {
-    final achievementService = AchievementService();
+    setUp(() {
+      AchievementService().resetForTesting();
+    });
 
     final testProfiles = [
       {'plants': 0, 'iot': false, 'water': 0, 'expUnlocked': 0},
@@ -142,7 +144,8 @@ void main() {
           ),
         );
 
-        final achievements = achievementService.getAchievements(
+        final localService = AchievementService();
+        final achievements = localService.getAchievements(
           customPlants: mockPlants,
           customWateringCount: waterCount,
         );

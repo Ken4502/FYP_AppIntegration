@@ -7,6 +7,9 @@ import 'package:urbangreen/services/care_log_service.dart';
 import 'package:urbangreen/services/iot_hybrid_connectivity_service.dart';
 import 'package:urbangreen/services/low_moisture_decision_service.dart';
 import 'package:urbangreen/services/plant_service.dart';
+import 'package:urbangreen/services/weather_service.dart';
+import 'package:urbangreen/services/iot_firestore_service.dart';
+import 'package:urbangreen/screens/iot/iot_details_screen.dart';
 
 class LowMoistureDecisionScreen extends StatefulWidget {
   final IotDevice device;
@@ -46,48 +49,74 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
 
   Color get _moistureStatusColor {
     final pct = _currentMoisturePct;
-    if (pct < _plant.criticalMinMoisture) return Colors.red.shade700;
-    if (pct < _plant.optimalMinMoisture) return Colors.amber.shade800;
-    if (pct <= _plant.optimalMaxMoisture) return const Color(0xFF2E7D32);
-    if (pct <= _plant.overwaterMaxMoisture) return const Color(0xFF0284C7);
-    return Colors.red.shade900;
+    if (pct <= 9) return Colors.red.shade700; // 0-9% Wilting
+    if (pct <= 24) return Colors.amber.shade800; // 10-24% Thirsty
+    if (pct <= 79) return const Color(0xFF2E7D32); // 25-79% Optimal
+    return Colors.red.shade900; // 80-100% Overwater
   }
 
   String get _moistureStatusText {
     final pct = _currentMoisturePct;
-    if (pct < _plant.criticalMinMoisture) return 'Critically Depleted • Wilting Risk ⚠️';
-    if (pct < _plant.optimalMinMoisture) return 'Low Moisture • Nearing Dry Side';
-    if (pct <= _plant.optimalMaxMoisture) return 'Optimal Hydration Balance';
-    if (pct <= _plant.overwaterMaxMoisture) return 'Well Hydrated / Moist';
-    return 'Overwatered / Saturated ⚠️';
+    if (pct <= 9) return 'Critically Depleted • Wilting (0-9%) ⚠️';
+    if (pct <= 24) return 'Thirsty • Low Moisture (10-24%)';
+    if (pct <= 79) return 'Optimal Hydration Balance (25-79%)';
+    return 'Overwatered / Saturated (80-100%) ⚠️';
   }
 
-  Future<void> _handleWaterPlant() async {
+  bool get _isOverwatered => _currentMoisturePct >= 80;
+  bool get _isWilting => _currentMoisturePct <= 9;
+  bool get _isThirsty => _currentMoisturePct <= 24 && !_isWilting;
+  bool get _willRainToday {
+    final weather = WeatherService().currentWeather;
+    return _plant.isOutdoor && ((weather?.willRainToday ?? false) || (weather?.isRainGuardActive ?? false));
+  }
+
+  String get _moistureExplanationText {
+    if (_isOverwatered) {
+      return 'Soil moisture is saturated at ${_currentMoisturePct.round()}% (exceeds 80% maximum safe threshold). Severe risk of root rot and oxygen deprivation. Halt irrigation and check pot drainage.';
+    }
+    if (_willRainToday && _isWilting) {
+      return 'Soil moisture is critically low at ${_currentMoisturePct.round()}% (wilting range: 0-9%). Rain is forecast soon. You can hydrate to 10% minimum to protect root viability while waiting for rain, or wait for rain.';
+    }
+    if (_willRainToday) {
+      return 'Rain is forecast today. Soil moisture is at ${_currentMoisturePct.round()}%. Irrigation is paused to let natural rainfall hydrate your plant.';
+    }
+    if (_isThirsty || _isWilting) {
+      return 'Soil moisture is at ${_currentMoisturePct.round()}% (thirsty range: 10-24%). No rain is expected today. Water until at least 70% moisture (optimal 25-79% range) or ignore.';
+    }
+    return 'Soil moisture is at ${_currentMoisturePct.round()}%, within the healthy optimal range (25-79%).';
+  }
+
+  Future<void> _handleAcknowledgeOverwater() async {
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('⚠️ Saturated Substrate Noted: Irrigation suspended to protect root oxygenation.'),
+        backgroundColor: Color(0xFFB91C1C),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _handleWaterToTen() async {
     setState(() => _isWatering = true);
 
     try {
-      // 1. Actuate hardware pump via IoT service
-      final feedback = await _iotService.pulseWater(_device.id);
+      final feedback = await _iotService.pulseWaterSeconds(2);
       final String resultMsg = feedback.message;
 
-      // 2. Log hydration care event
       await _careLogService.logWatering(
         plantId: _plant.id,
         plantName: _plant.name,
         species: _plant.species,
         imageUrl: _plant.imageUrl,
-        volumeMl: 200,
-        careMode: 'Decision Hydration (Pump Actuation)',
-        notes: 'Watered via Low Moisture Decision prompt (Moisture was ${_currentMoisturePct.round()}%)',
+        volumeMl: 100,
+        careMode: 'Survival Sip (To 10% Min)',
+        notes: 'Survival pulse toward 10% minimum (Rain expected soon). Moisture was ${_currentMoisturePct.round()}%.',
       );
 
-      // 3. Update plant record with new lastWatered date
-      final updatedPlant = _plant.copyWith(
-        lastWatered: DateTime.now(),
-      );
+      final updatedPlant = _plant.copyWith(lastWatered: DateTime.now());
       _plantService.updatePlant(updatedPlant);
-
-      // 4. Reset any pending snooze/ignore
       _decisionService.resetIgnore(deviceId: _device.id);
 
       if (mounted) {
@@ -96,67 +125,91 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
           _isWatering = false;
         });
 
-        // Show celebratory success dialog
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogCtx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            contentPadding: const EdgeInsets.all(24),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircleAvatar(
-                  radius: 36,
-                  backgroundColor: kPrimaryColor.withValues(alpha: 0.15),
-                  child: const Icon(Icons.water_drop_rounded, color: kPrimaryColor, size: 42),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Hydrated ${_plant.name}!',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: kTextPrimary),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  resultMsg.isNotEmpty ? resultMsg : 'Water pump ran for 3 seconds. Soil hydration registered.',
-                  style: const TextStyle(fontSize: 13, color: kTextSecondary),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: kPrimaryColor,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(dialogCtx);
-                      Navigator.pop(context); // Exit decision screen
-                    },
-                    child: const Text('Back to Garden', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        _showSuccessDialog(
+          title: 'Survival Sip Delivered!',
+          message: resultMsg.isNotEmpty ? resultMsg : 'Water pump delivered a 2-second pulse to reach 10% minimum. Rain will complete hydration.',
         );
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isWatering = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Hydration error: $e'),
-            backgroundColor: kStatusDanger,
-            behavior: SnackBarBehavior.floating,
-          ),
+          SnackBar(content: Text('Hydration error: $e'), backgroundColor: kStatusDanger),
         );
       }
     }
+  }
+
+  Future<void> _handleWaterToSeventy() async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SmartHydrateModal(
+        device: _device,
+        plant: _plant,
+        weatherData: WeatherService().currentWeather,
+        currentMoisture: _currentMoisturePct.round(),
+        firestoreService: IotFirestoreService(),
+        onMoistureUpdated: (newM) {
+          if (mounted) {
+            setState(() {
+              _device.moistureLevel = newM / 100.0;
+            });
+          }
+        },
+      ),
+    );
+  }
+
+  void _showSuccessDialog({required String title, required String message}) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        contentPadding: const EdgeInsets.all(24),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 36,
+              backgroundColor: kPrimaryColor.withValues(alpha: 0.15),
+              child: const Icon(Icons.water_drop_rounded, color: kPrimaryColor, size: 42),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: kTextPrimary),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              style: const TextStyle(fontSize: 13, color: kTextSecondary),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kPrimaryColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(dialogCtx);
+                  Navigator.pop(context);
+                },
+                child: const Text('Back to Garden', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showIgnoreDurationPicker() {
@@ -557,32 +610,31 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '0% (Bone Dry)',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
-                            overflow: TextOverflow.ellipsis,
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text('Wilting\n0-9%', textAlign: TextAlign.center, style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
                           ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Text(
-                            'Threshold: ${_device.lowMoistureThreshold}%',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey.shade700),
+                          Container(width: 1, height: 20, color: Colors.grey.shade300),
+                          Expanded(
+                            child: Text('Thirsty\n10-24%', textAlign: TextAlign.center, style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.amber.shade800)),
                           ),
-                        ),
-                        Flexible(
-                          child: Text(
-                            '100% (Saturated)',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
+                          Container(width: 1, height: 20, color: Colors.grey.shade300),
+                          const Expanded(
+                            child: Text('Optimal\n25-79%', textAlign: TextAlign.center, style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF16A34A))),
                           ),
-                        ),
-                      ],
+                          Container(width: 1, height: 20, color: Colors.grey.shade300),
+                          Expanded(
+                            child: Text('Overwater\n80-100%', textAlign: TextAlign.center, style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.red.shade900)),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 14),
                     Text(
@@ -591,7 +643,7 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'ESP32 moisture sensor reading indicates root zone dry-out. Immediate watering is recommended to prevent cellular foliage stress.',
+                      _moistureExplanationText,
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade700, height: 1.4),
                     ),
                   ],
@@ -650,10 +702,18 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
                   flex: 5,
                   child: OutlinedButton.icon(
                     onPressed: _isWatering ? null : _showIgnoreDurationPicker,
-                    icon: const Icon(Icons.pause_circle_outline_rounded, size: 18),
-                    label: const FittedBox(
+                    icon: Icon(
+                      _willRainToday && _isWilting ? Icons.beach_access_rounded : Icons.pause_circle_outline_rounded,
+                      size: 18,
+                    ),
+                    label: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text('Ignore', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      child: Text(
+                        _isOverwatered
+                            ? 'Decline Alert'
+                            : (_willRainToday && _isWilting ? 'Wait for Rain' : 'Ignore Alert'),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.blueGrey.shade800,
@@ -667,19 +727,35 @@ class _LowMoistureDecisionScreenState extends State<LowMoistureDecisionScreen> {
                 Expanded(
                   flex: 7,
                   child: ElevatedButton.icon(
-                    onPressed: _isWatering ? null : _handleWaterPlant,
+                    onPressed: _isWatering
+                        ? null
+                        : (_isOverwatered
+                            ? _handleAcknowledgeOverwater
+                            : (_willRainToday && _isWilting
+                                ? _handleWaterToTen
+                                : _handleWaterToSeventy)),
                     icon: _isWatering
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.water_drop_rounded, size: 18, color: Colors.white),
+                        : Icon(
+                            _isOverwatered ? Icons.check_circle_outline_rounded : Icons.water_drop_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                     label: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        _isWatering ? 'Hydrating...' : 'Water Plant Now',
+                        _isWatering
+                            ? 'Hydrating...'
+                            : (_isOverwatered
+                                ? 'Decline Water & Inspect'
+                                : (_willRainToday && _isWilting
+                                    ? 'Hydrate to 10% Min'
+                                    : 'Water to 70% Moisture')),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white),
                       ),
                     ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: kPrimaryColor,
+                      backgroundColor: _isOverwatered ? const Color(0xFFB91C1C) : kPrimaryColor,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       elevation: 2,

@@ -17,6 +17,7 @@ import 'package:urbangreen/services/achievement_service.dart';
 import 'package:urbangreen/services/iot_firestore_service.dart';
 import 'package:urbangreen/models/iot_device_model.dart';
 import 'package:urbangreen/screens/iot/iot_connection_setup_screen.dart';
+import 'package:urbangreen/screens/support/support_submit_ticket_screen.dart';
 
 class PlantDiagnosticScreen extends StatefulWidget {
   final XFile? image;
@@ -45,6 +46,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
   final GlobalKey _holeKey = GlobalKey();
   final GlobalKey _previewKey = GlobalKey();
   String _selectedCategoryFilter = 'all'; // 'all', 'microorganism', 'pestInsect', 'rust', 'watering'
+  final Set<String> _expandedSymptoms = <String>{}; // All symptom diagnostic boxes start collapsed until pressed
 
   @override
   void initState() {
@@ -60,16 +62,89 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     super.dispose();
   }
 
-  void _scrollToCategory(GlobalKey key) {
-    final context = key.currentContext;
-    if (context != null) {
-      Scrollable.ensureVisible(
-        context,
-        duration: const Duration(milliseconds: 550),
-        curve: Curves.easeInOutCubic,
-        alignment: 0.05,
-      );
+  void _scrollToCategory(GlobalKey key, {String? expandSymptomId}) {
+    if (expandSymptomId != null && expandSymptomId.isNotEmpty) {
+      setState(() {
+        _expandedSymptoms.add(expandSymptomId);
+      });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = key.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 550),
+          curve: Curves.easeInOutCubic,
+          alignment: 0.05,
+        );
+      }
+    });
+  }
+
+  void _toggleSymptomExpansion(String symptomId) {
+    setState(() {
+      if (_expandedSymptoms.contains(symptomId)) {
+        _expandedSymptoms.remove(symptomId);
+      } else {
+        _expandedSymptoms.add(symptomId);
+      }
+    });
+  }
+
+  void _showFullscreenVisualDialog(BuildContext context, Uint8List imageBytes, String title) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: const BoxDecoration(
+                color: Colors.black87,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
+              child: Container(
+                color: Colors.black,
+                child: InteractiveViewer(
+                  constrained: true,
+                  panEnabled: true,
+                  minScale: 1.0,
+                  maxScale: 4.0,
+                  clipBehavior: Clip.none,
+                  child: Image.memory(
+                    imageBytes,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -80,7 +155,23 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     // Fallback default values if screen opened without live scan
     final isHealthy = diagnosis?.diagnosis.isHealthy ?? true;
     final plantName = diagnosis?.species.name.replaceAll('_', ' ') ?? "Monstera Deliciosa";
-    final conditionName = diagnosis?.diagnosis.conditionName.replaceAll('_', ' ') ?? "Healthy Foliage";
+    final String conditionName;
+    if (diagnosis?.needsUserSoilCheck == true) {
+      conditionName = "Dehydration / Water Stress";
+    } else {
+      final raw = diagnosis?.diagnosis.conditionName ?? "Healthy Foliage";
+      if (raw.toLowerCase().contains('abiotic_dehydration') || raw.toLowerCase().contains('underwatering')) {
+        conditionName = "Dehydration / Water Stress";
+      } else if (raw.toLowerCase() == 'dark_spots_necrosis') {
+        conditionName = "Dark Spots & Necrosis";
+      } else if (raw.toLowerCase() == 'white_powdery_residue') {
+        conditionName = "Powdery Mildew";
+      } else if (raw.toLowerCase() == 'yellowing_chlorosis') {
+        conditionName = "Yellowing / Chlorosis";
+      } else {
+        conditionName = raw.replaceAll('_', ' ');
+      }
+    }
     final category = diagnosis?.diagnosis.category ?? "General Health";
     final severity = diagnosis?.diagnosis.severity ?? "None";
     final confidence = diagnosis?.diagnosis.confidence ?? 95.0;
@@ -123,6 +214,8 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
           coAlerts: coAlerts,
           predictions: diagnosis?.predictions ?? [],
           abiotic: abiotic,
+          categoryComments: diagnosis?.categoryComments ?? const {},
+          categoryVisuals: diagnosis?.categoryVisuals ?? const {},
         );
 
     final holeAnalysis = diagnosis?.holeAnalysis ??
@@ -392,8 +485,63 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
 
             const SizedBox(height: 20),
 
-            // =================================================================
-            // TOP SECTION: EXECUTIVE SUMMARY OF ALL 4 CATEGORIES (SEVERITY ORDER)
+            // Evidence-Based AI Commentary Card (when dynamicSummary is present)
+            if (diagnosis?.dynamicSummary != null && diagnosis!.dynamicSummary!.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? kDarkCardColor : const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF16A34A).withValues(alpha: 0.15),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF16A34A)),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          "Evidence-Based AI Commentary",
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? kDarkTextPrimary : const Color(0xFF15803D),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      diagnosis.dynamicSummary!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.45,
+                        color: isDark ? kDarkTextSecondary : Colors.black87,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
             // =================================================================
             _buildExecutiveSummaryScorecard(
               context,
@@ -412,54 +560,84 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
             const SizedBox(height: 24),
 
             // =================================================================
-            // BOTTOM SECTION: DETAILED BREAKDOWN FOR EACH OF THE 4 CATEGORIES
-            // ORDERED BY LOGICAL BOTANICAL SEVERITY (RANK 1 -> RANK 4)
+            // BOTTOM SECTION: DETAILED BREAKDOWN FOR EACH SYMPTOM DIMENSION
+            // INDIVIDUALLY COLLAPSIBLE BOXES — EXPAND ON SYMPTOM LABEL PRESS
             // =================================================================
             Row(
               children: [
                 Icon(Icons.format_list_bulleted_rounded, color: theme.colorScheme.primary, size: 22),
                 const SizedBox(width: 8),
-                Text(
-                  "Comprehensive Diagnostics & Regimen",
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? kDarkTextPrimary : kTextPrimary,
+                Expanded(
+                  child: Text(
+                    "Comprehensive Diagnostics & Regimen",
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? kDarkTextPrimary : kTextPrimary,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    const allIds = ['microorganism', 'pest_insect', 'rust', 'watering'];
+                    setState(() {
+                      if (allIds.every((id) => _expandedSymptoms.contains(id))) {
+                        _expandedSymptoms.removeAll(allIds);
+                      } else {
+                        _expandedSymptoms.addAll(allIds);
+                      }
+                    });
+                  },
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    ['microorganism', 'pest_insect', 'rust', 'watering']
+                            .every((id) => _expandedSymptoms.contains(id))
+                        ? 'Collapse All'
+                        : 'Expand All',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.primary,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              "In-depth analysis across all 4 pathological dimensions in order of biological threat severity.",
+              "Press any symptom label below to expand and inspect its diagnostic breakdown.",
               style: TextStyle(
                 fontSize: 12,
                 color: isDark ? kDarkTextSecondary : kTextSecondary,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // DETAILED CARD 1: MICROORGANISM INFESTATION (RANK 1 - CRITICAL)
+            // DETAILED BOX 1: MICROORGANISM INFESTATION (RANK 1 - CRITICAL)
             KeyedSubtree(
               key: _microorganismKey,
               child: _buildMicroorganismDetailCard(context, multiCategory.microorganism, spots, isDark),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
 
-            // DETAILED CARD 2: PEST / INSECT INFESTATION (RANK 2 - HIGH URGENCY)
+            // DETAILED BOX 2: PEST / INSECT INFESTATION (RANK 2 - HIGH URGENCY)
             KeyedSubtree(
               key: _pestKey,
               child: _buildPestInsectDetailCard(context, multiCategory.pestInsect, isDark),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
 
-            // DETAILED CARD 3: RUST FUNGAL INFECTION (RANK 3 - MODERATE SEVERITY)
+            // DETAILED BOX 3: DARK SPOTS & NECROSIS (RANK 3 - MODERATE SEVERITY)
             KeyedSubtree(
               key: _rustKey,
               child: _buildRustDetailCard(context, multiCategory.rust, spots, isDark),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
 
-            // DETAILED CARD 4: UNDER / OVERWATERING BALANCE (RANK 4 - MANAGEABLE)
+            // DETAILED BOX 4: DEHYDRATION / WATER STRESS (UNDER/OVERWATERING) (RANK 4 - MANAGEABLE)
             KeyedSubtree(
               key: _wateringKey,
               child: _buildWateringDetailCard(context, multiCategory.watering, abiotic, plantName, isDark),
@@ -607,7 +785,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Diagnostic Overview (4 Categories)",
+                        "Diagnostic Overview",
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -616,7 +794,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                       ),
                       const SizedBox(height: 2),
                       const Text(
-                        "Severity Hierarchy: Microorganism → Pests → Rust → Watering",
+                        "Severity Hierarchy: Microorganism → Dark Spots & Necrosis → Dehydration / Water Stress",
                         style: TextStyle(
                           fontSize: 10.5,
                           color: Color(0xFF059669),
@@ -647,7 +825,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
             ),
           ),
 
-          // 4 Scorecard Tiles
+          // Scorecard Tiles (Active v1 capabilities)
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -659,21 +837,23 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                   isDark: isDark,
                   subtitleText: "Bacterial wilts, blights, anthracnose, soft rot",
                 ),
-                const SizedBox(height: 10),
-                _buildSummaryTile(
-                  context,
-                  item: multiCategory.pestInsect,
-                  targetKey: _pestKey,
-                  isDark: isDark,
-                  subtitleText: "Spider mites, mealybugs, aphids, scale, chew holes",
-                ),
+                if (multiCategory.pestInsect.isDetected) ...[
+                  const SizedBox(height: 10),
+                  _buildSummaryTile(
+                    context,
+                    item: multiCategory.pestInsect,
+                    targetKey: _pestKey,
+                    isDark: isDark,
+                    subtitleText: "Spider mites, mealybugs, aphids, scale, chew holes",
+                  ),
+                ],
                 const SizedBox(height: 10),
                 _buildSummaryTile(
                   context,
                   item: multiCategory.rust,
                   targetKey: _rustKey,
                   isDark: isDark,
-                  subtitleText: "Pucciniales fungal uredinia spore pustules",
+                  subtitleText: "Foliar spots, blights, necrotic lesions & rust",
                 ),
                 const SizedBox(height: 10),
                 _buildSummaryTile(
@@ -681,7 +861,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                   item: multiCategory.watering,
                   targetKey: _wateringKey,
                   isDark: isDark,
-                  subtitleText: "Soil moisture balance, cellular turgor & edema",
+                  subtitleText: "Soil moisture deficit, dehydration & water stress",
                 ),
               ],
             ),
@@ -690,7 +870,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
           // Optional Foliar Hole Status Link
           if (holeAnalysis != null && holeAnalysis.hasHoles) ...[
             InkWell(
-              onTap: () => _scrollToCategory(_holeKey),
+              onTap: () => _scrollToCategory(_holeKey, expandSymptomId: 'foliar_holes'),
               borderRadius: const BorderRadius.vertical(bottom: Radius.circular(19)),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -748,7 +928,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => _scrollToCategory(targetKey),
+        onTap: () => _scrollToCategory(targetKey, expandSymptomId: item.id),
         borderRadius: BorderRadius.circular(14),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -778,21 +958,21 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? kDarkTextPrimary : kTextPrimary,
-                            ),
+                        Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? kDarkTextPrimary : kTextPrimary,
                           ),
                         ),
-                        const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                           decoration: BoxDecoration(
@@ -851,58 +1031,63 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              // "View Area" jump button
-              Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () {
-                    setState(() {
-                      _selectedCategoryFilter = item.id;
-                    });
-                    _scrollToCategory(_previewKey);
-                  },
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
+              // Stacked "View Area" and "Details" pills for clean mobile horizontal room
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () {
+                        setState(() {
+                          _selectedCategoryFilter = item.id;
+                        });
+                        _scrollToCategory(_previewKey);
+                      },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: color.withValues(alpha: 0.4), width: 0.9),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.crop_free_rounded, size: 12, color: color),
+                            const SizedBox(width: 4),
+                            Text(
+                              "View Area",
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.12),
+                      color: color.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: color.withValues(alpha: 0.4), width: 0.9),
+                      border: Border.all(color: color.withValues(alpha: 0.25), width: 0.8),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.crop_free_rounded, size: 12, color: color),
-                        const SizedBox(width: 4),
                         Text(
-                          "View Area",
+                          "Details",
                           style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
                         ),
+                        const SizedBox(width: 2),
+                        Icon(Icons.arrow_downward_rounded, size: 12, color: color),
                       ],
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              // "Details" jump pill
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: color.withValues(alpha: 0.25), width: 0.8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      "Details",
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(Icons.arrow_downward_rounded, size: 12, color: color),
-                  ],
-                ),
+                ],
               ),
             ],
           ),
@@ -970,7 +1155,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
   }
 
   // ===========================================================================
-  // DETAILED CARD 3: RUST FUNGAL INFECTION (RANK 3 - MODERATE SEVERITY)
+  // DETAILED CARD 3: DARK SPOTS & NECROSIS (RANK 3 - MODERATE SEVERITY)
   // ===========================================================================
   Widget _buildRustDetailCard(
     BuildContext context,
@@ -983,12 +1168,12 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
       item: item,
       isDark: isDark,
       severityRationale:
-          "Rank 3 Threat Rationale: Rust fungi (Pucciniales) are obligate parasites specialized in foliar colonization. While contagious via windborne spores under high humidity, rust attacks leaf lamina with distinctive cinnamon/orange pustules rather than causing instant vascular collapse. Targeted leaf pruning and sulfur/copper fungicides reliably eradicate infections.",
+          "Rank 3 Threat Rationale: Foliar dark spots and necrotic lesions (including spots, blights, scabs, and fungal rust pustules) damage leaf tissue and reduce photosynthetic capacity. While active under humid conditions, lesions typically remain localized to foliar surfaces. Targeted leaf pruning and protective copper/sulfur sprays effectively manage tissue health.",
     );
   }
 
   // ===========================================================================
-  // DETAILED CARD 4: UNDER / OVERWATERING BALANCE (RANK 4 - MANAGEABLE)
+  // DETAILED CARD 4: DEHYDRATION / WATER STRESS (RANK 4 - MANAGEABLE)
   // ===========================================================================
   Widget _buildWateringDetailCard(
     BuildContext context,
@@ -1002,7 +1187,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
       item: item,
       isDark: isDark,
       severityRationale:
-          "Rank 4 Threat Rationale: Under/overwatering is physiological (abiotic) stress rather than an infectious biological pathogen. It does not spread to adjacent plants and is readily reversible with irrigation adjustment. Monitored continuously by your UrbanGreen IoT capacitive soil sensor, moisture can be stabilized in real time.",
+          "Rank 4 Threat Rationale: Dehydration and moisture stress are physiological (abiotic) imbalances rather than infectious biological pathogens. Symptoms do not spread between plants and are fully reversible with proper watering calibration. Monitored continuously by your UrbanGreen IoT capacitive soil sensor, hydration can be stabilized in real time.",
       customChild: _buildIotMoistureCrossCheck(context, plantName: plantName, abiotic: abiotic, isDark: isDark),
     );
   }
@@ -1016,10 +1201,15 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     required AbioticInfo? abiotic,
     required bool isDark,
   }) {
-    final iotService = IotFirestoreService();
+    Stream<List<IotDevice>>? deviceStream;
+    try {
+      deviceStream = IotFirestoreService().streamUserDevices();
+    } catch (_) {
+      deviceStream = null;
+    }
 
     return StreamBuilder<List<IotDevice>>(
-      stream: iotService.streamUserDevices(),
+      stream: deviceStream,
       builder: (context, snapshot) {
         final devices = snapshot.data ?? [];
         // Look for device linked to this plant name
@@ -1163,7 +1353,8 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
   }
 
   // ===========================================================================
-  // SHARED REUSABLE DETAILED SECTION CONTAINER
+  // SHARED REUSABLE EXPANDABLE SYMPTOM SECTION CONTAINER
+  // Displays ONLY the symptom label header by default; expands on press.
   // ===========================================================================
   Widget _buildDetailSectionContainer(
     BuildContext context, {
@@ -1173,14 +1364,17 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     Widget? customChild,
   }) {
     final color = item.severityColor;
+    final bool isExpanded = _expandedSymptoms.contains(item.id);
 
     return Container(
       decoration: BoxDecoration(
         color: isDark ? kDarkCardColor : Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: item.isDetected ? color.withValues(alpha: 0.45) : (isDark ? kDarkBorderSubtle : kBorderSubtle),
-          width: item.isDetected ? 1.5 : 1.0,
+          color: isExpanded
+              ? color.withValues(alpha: 0.65)
+              : (item.isDetected ? color.withValues(alpha: 0.45) : (isDark ? kDarkBorderSubtle : kBorderSubtle)),
+          width: isExpanded || item.isDetected ? 1.5 : 1.0,
         ),
         boxShadow: [
           BoxShadow(
@@ -1193,95 +1387,73 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section Card Header
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.09),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(17)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(item.categoryIcon, color: color, size: 20),
+          // Tappable Symptom Label Header (always shown; press to expand/collapse)
+          Material(
+            color: Colors.transparent,
+            borderRadius: isExpanded
+                ? const BorderRadius.vertical(top: Radius.circular(17))
+                : BorderRadius.circular(17),
+            child: InkWell(
+              onTap: () => _toggleSymptomExpansion(item.id),
+              borderRadius: isExpanded
+                  ? const BorderRadius.vertical(top: Radius.circular(17))
+                  : BorderRadius.circular(17),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: isExpanded ? 0.11 : 0.07),
+                  borderRadius: isExpanded
+                      ? const BorderRadius.vertical(top: Radius.circular(17))
+                      : BorderRadius.circular(17),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? kDarkTextPrimary : kTextPrimary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        item.severityRankLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
                   children: [
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          setState(() {
-                            _selectedCategoryFilter = item.id;
-                          });
-                          _scrollToCategory(_previewKey);
-                        },
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: color.withValues(alpha: 0.4), width: 0.8),
+                    Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(item.categoryIcon, color: color, size: 20),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? kDarkTextPrimary : kTextPrimary,
+                            ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.center_focus_strong_rounded, size: 13, color: color),
-                              const SizedBox(width: 4),
-                              Text(
-                                "View in Photo",
-                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: color),
-                              ),
-                            ],
+                          const SizedBox(height: 2),
+                          Text(
+                            '${item.severityRankLabel} • ${item.isDetected ? item.statusLabel : "Tap to inspect"}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: color,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                       decoration: BoxDecoration(
                         color: color,
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        item.isDetected ? item.severityLevel.toUpperCase() : "OPTIMAL",
+                        item.isDetected ? item.severityLevel.toUpperCase() : "CLEAR",
                         style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
@@ -1289,267 +1461,412 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 6),
+                    AnimatedRotation(
+                      turns: isExpanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: isDark ? kDarkTextPrimary : color,
+                        size: 24,
+                      ),
+                    ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
 
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Botanical Severity Hierarchy Explanation Callout
-                Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: isDark ? kDarkSurfaceColor : const Color(0xFFF3F4F6),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: isDark ? kDarkBorderSubtle : Colors.grey.shade300),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          // Collapsible Diagnostic Body (Hidden until symptom label is pressed)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: !isExpanded
+                ? const SizedBox.shrink()
+                : Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Quick View in Photo Strip
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Icon(Icons.info_outline_rounded, size: 16, color: color),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          severityRationale,
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 1.4,
-                            color: isDark ? kDarkTextSecondary : Colors.grey.shade800,
+                      Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedCategoryFilter = item.id;
+                            });
+                            _scrollToCategory(_previewKey);
+                          },
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: color.withValues(alpha: 0.35), width: 0.9),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.center_focus_strong_rounded, size: 13, color: color),
+                                const SizedBox(width: 4),
+                                Text(
+                                  "View Detected Area in Photo",
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 14),
+                  const SizedBox(height: 10),
 
-                // Diagnosis Finding Box
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            "Diagnostic Verdict:",
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kTextSecondary),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            item.statusLabel,
+                  // Botanical Severity Hierarchy Explanation Callout
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: isDark ? kDarkSurfaceColor : const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: isDark ? kDarkBorderSubtle : Colors.grey.shade300),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.info_outline_rounded, size: 16, color: color),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            severityRationale,
                             style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: item.isDetected ? color : (isDark ? kDarkTextPrimary : kTextPrimary),
+                              fontSize: 11,
+                              height: 1.4,
+                              color: isDark ? kDarkTextSecondary : Colors.grey.shade800,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    if (item.confidence > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: item.isDetected
-                              ? color.withValues(alpha: 0.12)
-                              : const Color(0xFF16A34A).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: item.isDetected
-                                ? color.withValues(alpha: 0.3)
-                                : const Color(0xFF16A34A).withValues(alpha: 0.3),
-                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Diagnosis Finding Box
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (!item.isDetected) ...[
-                              const Icon(Icons.check_circle_rounded, size: 12, color: Color(0xFF16A34A)),
-                              const SizedBox(width: 4),
-                            ],
+                            const Text(
+                              "Diagnostic Verdict:",
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kTextSecondary),
+                            ),
+                            const SizedBox(height: 2),
                             Text(
-                              item.isDetected
-                                  ? "Detected (${item.confidence.toStringAsFixed(0)}% Conf)"
-                                  : "Clear (${item.confidence.toStringAsFixed(0)}% Certain)",
+                              item.statusLabel,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: FontWeight.bold,
-                                color: item.isDetected ? color : const Color(0xFF16A34A),
+                                color: item.isDetected ? color : (isDark ? kDarkTextPrimary : kTextPrimary),
                               ),
                             ),
                           ],
                         ),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // Summary
-                Text(
-                  item.summary,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.4,
-                    color: isDark ? kDarkTextPrimary : Colors.black87,
+                      if (item.confidence > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: item.isDetected
+                                ? color.withValues(alpha: 0.12)
+                                : const Color(0xFF16A34A).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: item.isDetected
+                                  ? color.withValues(alpha: 0.3)
+                                  : const Color(0xFF16A34A).withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!item.isDetected) ...[
+                                const Icon(Icons.check_circle_rounded, size: 12, color: Color(0xFF16A34A)),
+                                const SizedBox(width: 4),
+                              ],
+                              Text(
+                                item.isDetected
+                                    ? "Detected (${item.confidence.toStringAsFixed(0)}% Conf)"
+                                    : "Clear (${item.confidence.toStringAsFixed(0)}% Certain)",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: item.isDetected ? color : const Color(0xFF16A34A),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 8),
 
-                // Custom child (e.g. OpenCV spot localization or IoT moisture stream)
-                if (customChild != null) ...[
-                  customChild,
-                ],
-
-                const SizedBox(height: 14),
-
-                // Clinical Symptoms & Indicators
-                if (item.symptoms.isNotEmpty) ...[
-                  const Text(
-                    "Key Pathological Indicators & Symptoms:",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  // Summary
+                  Text(
+                    item.summary,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.4,
+                      color: isDark ? kDarkTextPrimary : Colors.black87,
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                  ...item.symptoms.map(
-                    (s) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+
+                  // Category Computer Vision Overlay Visual (if available)
+                  if (item.visualBytes != null && item.visualBytes!.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () => _showFullscreenVisualDialog(context, item.visualBytes!, item.title),
+                      child: Stack(
                         children: [
-                          Icon(Icons.check_circle_outline_rounded, size: 14, color: color),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              s,
-                              style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              color: isDark ? kDarkSurfaceColor : Colors.black,
+                              constraints: const BoxConstraints(maxHeight: 220),
+                              width: double.infinity,
+                              child: Image.memory(
+                                item.visualBytes!,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.auto_awesome, size: 12, color: Colors.white),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    "Computer Vision Overlay",
+                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 8,
+                            right: 8,
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.fullscreen_rounded, size: 18, color: Colors.white),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
+                  ],
 
-                // Immediate Actions Required
-                if (item.immediateActions.isNotEmpty) ...[
-                  Row(
-                    children: [
-                      Icon(Icons.flash_on_rounded, size: 15, color: color),
-                      const SizedBox(width: 4),
-                      Text(
-                        "Immediate Actions Required:",
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ...item.immediateActions.asMap().entries.map(
-                        (entry) => _buildTreatmentStep(
-                          context,
-                          "${entry.key + 1}",
-                          "Step",
-                          entry.value,
+                  // Custom child (e.g. OpenCV spot localization or IoT moisture stream)
+                  if (customChild != null) ...[
+                    customChild,
+                  ],
+
+                  const SizedBox(height: 14),
+
+                  // Clinical Symptoms & Indicators
+                  if (item.symptoms.isNotEmpty) ...[
+                    const Text(
+                      "Key Pathological Indicators & Symptoms:",
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    ...item.symptoms.map(
+                      (s) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.check_circle_outline_rounded, size: 14, color: color),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                s,
+                                style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                  const SizedBox(height: 10),
-                ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
-                // Organic & Bio-Control Treatments
-                if (item.organicTreatments.isNotEmpty) ...[
-                  const Row(
-                    children: [
-                      Icon(Icons.eco_rounded, size: 15, color: Color(0xFF10B981)),
-                      SizedBox(width: 4),
-                      Text(
-                        "Organic & Bio-Control Treatments:",
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ...item.organicTreatments.map(
-                    (t) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.spa_outlined, size: 14, color: Color(0xFF10B981)),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(t, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                  // Immediate Actions Required
+                  if (item.immediateActions.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Icon(Icons.flash_on_rounded, size: 15, color: color),
+                        const SizedBox(width: 4),
+                        Text(
+                          "Immediate Actions Required:",
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ...item.immediateActions.asMap().entries.map(
+                          (entry) => _buildTreatmentStep(
+                            context,
+                            "${entry.key + 1}",
+                            "Step",
+                            entry.value,
                           ),
-                        ],
+                        ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // Organic & Bio-Control Treatments
+                  if (item.organicTreatments.isNotEmpty) ...[
+                    const Row(
+                      children: [
+                        Icon(Icons.eco_rounded, size: 15, color: Color(0xFF10B981)),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            "Organic & Bio-Control Treatments:",
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ...item.organicTreatments.map(
+                      (t) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.spa_outlined, size: 14, color: Color(0xFF10B981)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(t, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
+                    const SizedBox(height: 10),
+                  ],
 
-                // Chemical Treatments
-                if (item.chemicalTreatments.isNotEmpty) ...[
-                  Row(
-                    children: [
-                      Icon(Icons.science_outlined, size: 15, color: Colors.purple.shade700),
-                      const SizedBox(width: 4),
-                      Text(
-                        "Chemical & Conventional Controls:",
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.purple.shade700),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ...item.chemicalTreatments.map(
-                    (t) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.medication_liquid_rounded, size: 14, color: Colors.purple.shade700),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(t, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                  // Chemical Treatments
+                  if (item.chemicalTreatments.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Icon(Icons.science_outlined, size: 15, color: Colors.purple.shade700),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            "Chemical & Conventional Controls:",
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.purple.shade700),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ...item.chemicalTreatments.map(
+                      (t) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.medication_liquid_rounded, size: 14, color: Colors.purple.shade700),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(t, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
+                    const SizedBox(height: 10),
+                  ],
 
-                // Prevention
-                if (item.prevention.isNotEmpty) ...[
-                  const Row(
-                    children: [
-                      Icon(Icons.shield_outlined, size: 15, color: Colors.blueAccent),
-                      SizedBox(width: 4),
-                      Text(
-                        "Long-Term Prevention & Hygiene:",
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueAccent),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ...item.prevention.map(
-                    (p) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.arrow_right_rounded, size: 18, color: Colors.blueAccent),
-                          Expanded(
-                            child: Text(p, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                  // Prevention
+                  if (item.prevention.isNotEmpty) ...[
+                    const Row(
+                      children: [
+                        Icon(Icons.shield_outlined, size: 15, color: Colors.blueAccent),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            "Long-Term Prevention & Hygiene:",
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueAccent),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ...item.prevention.map(
+                      (p) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.arrow_right_rounded, size: 18, color: Colors.blueAccent),
+                            Expanded(
+                              child: Text(p, style: TextStyle(fontSize: 12, height: 1.3, color: isDark ? kDarkTextSecondary : Colors.black87)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
+
+                  if (item.isDetected) ...[
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const SupportSubmitTicketScreen(
+                                initialCategory: 'Plant Pathology Diagnosis',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.support_agent_rounded, size: 15),
+                        label: const Text(
+                          'Need Help Treating This? Ask Support',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -1567,6 +1884,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
   ) {
     final color = hole.causeColor;
     final icon = hole.causeIcon;
+    final bool isExpanded = _expandedSymptoms.contains('foliar_holes');
 
     return Container(
       key: _holeKey,
@@ -1574,7 +1892,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
         color: isDark ? kDarkCardColor : Colors.white,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: color.withValues(alpha: 0.35),
+          color: color.withValues(alpha: isExpanded ? 0.55 : 0.35),
           width: 1.4,
         ),
         boxShadow: [
@@ -1588,272 +1906,305 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Banner
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.08),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: color, size: 20),
+          // Tappable Header Banner
+          Material(
+            color: Colors.transparent,
+            borderRadius: isExpanded
+                ? const BorderRadius.vertical(top: Radius.circular(19))
+                : BorderRadius.circular(19),
+            child: InkWell(
+              onTap: () => _toggleSymptomExpansion('foliar_holes'),
+              borderRadius: isExpanded
+                  ? const BorderRadius.vertical(top: Radius.circular(19))
+                  : BorderRadius.circular(19),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.08),
+                  borderRadius: isExpanded
+                      ? const BorderRadius.vertical(top: Radius.circular(19))
+                      : BorderRadius.circular(19),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "Foliar Hole & Perforation Analysis",
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: isDark ? kDarkTextPrimary : kTextPrimary,
-                        ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.18),
+                        shape: BoxShape.circle,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        hole.causeTitle,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.bold,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    "${hole.confidence.toStringAsFixed(1)}% Conf",
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: color,
+                      child: Icon(icon, color: color, size: 20),
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Perforations Stats Strip
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: isDark ? Colors.black.withValues(alpha: 0.15) : const Color(0xFFF8FAFC),
-              border: Border(
-                bottom: BorderSide(
-                  color: isDark ? kDarkBorderSubtle : kBorderSubtle,
-                  width: 0.8,
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Icon(Icons.adjust_rounded, size: 14, color: color),
-                      const SizedBox(width: 6),
-                      Text(
-                        "Perforations: ${hole.holeCountEstimate}",
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? kDarkTextPrimary : kTextPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: hole.hasHoles ? color.withValues(alpha: 0.12) : const Color(0xFF10B981).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    hole.hasHoles ? "Holes Present" : "Zero Holes",
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: hole.hasHoles ? color : const Color(0xFF10B981),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Body Content
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Summary
-                Text(
-                  hole.summary,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.45,
-                    color: isDark ? kDarkTextPrimary : kTextPrimary,
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Visual Clues Observed
-                if (hole.visualClues.isNotEmpty) ...[
-                  Text(
-                    "Visual Micro-Indicators Observed:",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? kDarkTextPrimary : kTextPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  ...hole.visualClues.map(
-                    (clue) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.check_circle_outline_rounded, size: 14, color: color),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              clue,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.3,
-                                color: isDark ? kDarkTextSecondary : kTextSecondary,
-                              ),
+                          Text(
+                            "Foliar Hole & Perforation Analysis",
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? kDarkTextPrimary : kTextPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${hole.causeTitle}${isExpanded ? "" : " • Tap to inspect"}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: color,
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        "${hole.confidence.toStringAsFixed(1)}% Conf",
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    AnimatedRotation(
+                      turns: isExpanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(Icons.keyboard_arrow_down_rounded, color: color, size: 24),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
 
-                // Likely Culprits
-                if (hole.likelyCulprits.isNotEmpty) ...[
-                  Text(
-                    "Likely Culprits / Biological Etiology:",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? kDarkTextPrimary : kTextPrimary,
+          // Collapsible Content (Hidden until pressed)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: !isExpanded
+                ? const SizedBox.shrink()
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                // Perforations Stats Strip
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.black.withValues(alpha: 0.15) : const Color(0xFFF8FAFC),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: isDark ? kDarkBorderSubtle : kBorderSubtle,
+                        width: 0.8,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: hole.likelyCulprits.map(
-                      (culprit) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Icon(Icons.adjust_rounded, size: 14, color: color),
+                            const SizedBox(width: 6),
+                            Text(
+                              "Perforations: ${hole.holeCountEstimate}",
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? kDarkTextPrimary : kTextPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: isDark ? kDarkBorderSubtle : kBorderSubtle),
+                          color: hole.hasHoles ? color.withValues(alpha: 0.12) : const Color(0xFF10B981).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          culprit,
+                          hole.hasHoles ? "Holes Present" : "Zero Holes",
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? kDarkTextPrimary : kTextPrimary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: hole.hasHoles ? color : const Color(0xFF10B981),
                           ),
                         ),
                       ),
-                    ).toList(),
+                    ],
                   ),
-                  const SizedBox(height: 14),
-                ],
+                ),
 
-                // Recommended Action
-                if (hole.recommendedAction.isNotEmpty) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: color.withValues(alpha: 0.25)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.tips_and_updates_rounded, size: 18, color: color),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                "Recommended Care Protocol:",
+                // Body Content
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Summary
+                      Text(
+                        hole.summary,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: isDark ? kDarkTextPrimary : kTextPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Visual Clues Observed
+                      if (hole.visualClues.isNotEmpty) ...[
+                        Text(
+                          "Visual Micro-Indicators Observed:",
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? kDarkTextPrimary : kTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ...hole.visualClues.map(
+                          (clue) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.check_circle_outline_rounded, size: 14, color: color),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    clue,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      height: 1.3,
+                                      color: isDark ? kDarkTextSecondary : kTextSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Likely Culprits
+                      if (hole.likelyCulprits.isNotEmpty) ...[
+                        Text(
+                          "Likely Culprits / Biological Etiology:",
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? kDarkTextPrimary : kTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: hole.likelyCulprits.map(
+                            (culprit) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.04),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: isDark ? kDarkBorderSubtle : kBorderSubtle),
+                              ),
+                              child: Text(
+                                culprit,
                                 style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: color,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? kDarkTextPrimary : kTextPrimary,
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                hole.recommendedAction,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  height: 1.35,
-                                  color: isDark ? kDarkTextPrimary : kTextPrimary,
+                            ),
+                          ).toList(),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Recommended Action
+                      if (hole.recommendedAction.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: color.withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.tips_and_updates_rounded, size: 18, color: color),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      "Recommended Care Protocol:",
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: color,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      hole.recommendedAction,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        height: 1.35,
+                                        color: isDark ? kDarkTextPrimary : kTextPrimary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(height: 12),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
 
-                // Badges
-                if (hole.badges.isNotEmpty)
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: hole.badges.map(
-                      (badge) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
+                      // Badges
+                      if (hole.badges.isNotEmpty)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: hole.badges.map(
+                            (badge) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                badge,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                          ).toList(),
                         ),
-                        child: Text(
-                          badge,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    ).toList(),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -1881,11 +2232,13 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
           children: [
             const Icon(Icons.fact_check_outlined, color: Color(0xFF0D9488), size: 22),
             const SizedBox(width: 8),
-            Text(
-              "Ruled-Out Conditions (Explainable AI)",
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: isDark ? kDarkTextPrimary : kTextPrimary,
+            Expanded(
+              child: Text(
+                "Ruled-Out Conditions (Explainable AI)",
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? kDarkTextPrimary : kTextPrimary,
+                ),
               ),
             ),
           ],
@@ -2052,18 +2405,24 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     
     int countFor(String catId) {
       if (catId == 'all') return allDetections.length;
-      return allDetections.where((d) => d.categoryId == catId).length;
+      final normCat = catId.toLowerCase().replaceAll('_', '');
+      return allDetections.where((d) => d.categoryId.toLowerCase().replaceAll('_', '') == normCat).length;
     }
 
     final categories = [
       {'id': 'all', 'label': 'All Areas', 'icon': Icons.grid_view_rounded, 'color': kPrimaryColor},
       {'id': 'microorganism', 'label': 'Microorganisms', 'icon': Icons.coronavirus_outlined, 'color': const Color(0xFFDC2626)},
-      {'id': 'pestInsect', 'label': 'Pests & Insects', 'icon': Icons.pest_control_rounded, 'color': const Color(0xFFD97706)},
-      {'id': 'rust', 'label': 'Rust Fungi', 'icon': Icons.lens_blur_rounded, 'color': const Color(0xFFEA580C)},
-      {'id': 'watering', 'label': 'Watering Balance', 'icon': Icons.water_drop_outlined, 'color': const Color(0xFF0284C7)},
+      if (countFor('pestInsect') > 0 || (multiCategory?.pestInsect.isDetected == true))
+        {'id': 'pestInsect', 'label': 'Pests & Insects', 'icon': Icons.pest_control_rounded, 'color': const Color(0xFFD97706)},
+      {'id': 'rust', 'label': 'Dark Spots & Necrosis', 'icon': Icons.lens_blur_rounded, 'color': const Color(0xFFEA580C)},
+      {'id': 'watering', 'label': 'Dehydration / Water Stress', 'icon': Icons.water_drop_outlined, 'color': const Color(0xFF0284C7)},
     ];
 
-    final activeCat = categories.firstWhere((c) => c['id'] == _selectedCategoryFilter, orElse: () => categories[0]);
+    final normSel = _selectedCategoryFilter.toLowerCase().replaceAll('_', '');
+    final activeCat = categories.firstWhere(
+      (c) => (c['id'] as String).toLowerCase().replaceAll('_', '') == normSel,
+      orElse: () => categories[0],
+    );
     final activeCount = countFor(_selectedCategoryFilter);
     final activeColor = activeCat['color'] as Color;
 
@@ -2130,7 +2489,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                 final label = cat['label'] as String;
                 final icon = cat['icon'] as IconData;
                 final color = cat['color'] as Color;
-                final isSelected = _selectedCategoryFilter == id;
+                final isSelected = id.toLowerCase().replaceAll('_', '') == _selectedCategoryFilter.toLowerCase().replaceAll('_', '');
                 final count = countFor(id);
 
                 return Padding(
@@ -2245,11 +2604,15 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     final detections = widget.diagnosis?.detections ?? [];
     final imgW = widget.diagnosis?.imageWidth ?? 0;
     final imgH = widget.diagnosis?.imageHeight ?? 0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Center(
       child: Container(
         key: _previewKey,
+        constraints: const BoxConstraints(maxHeight: 280),
+        width: double.infinity,
         decoration: BoxDecoration(
+          color: isDark ? kDarkCardColor : Colors.black,
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
@@ -2264,16 +2627,19 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
           child: Stack(
             children: [
               // Tappable main image with category-specific detection bounding box overlay
-              InkWell(
-                onTap: () => _openFullScreenPreview(base64Str),
-                child: RotatedBox(
-                  quarterTurns: _cardQuarterTurns,
-                  child: CategoryDetectionOverlay(
-                    detections: detections,
-                    selectedCategory: _selectedCategoryFilter,
-                    imageWidth: imgW,
-                    imageHeight: imgH,
-                    child: _buildVisualPreview(base64Str),
+              Center(
+                child: InkWell(
+                  onTap: () => _openFullScreenPreview(base64Str),
+                  child: RotatedBox(
+                    quarterTurns: _cardQuarterTurns,
+                    child: CategoryDetectionOverlay(
+                      imageProvider: _getPreviewImageProvider(base64Str),
+                      detections: detections,
+                      selectedCategory: _selectedCategoryFilter,
+                      imageWidth: imgW,
+                      imageHeight: imgH,
+                      child: _buildVisualPreview(base64Str),
+                    ),
                   ),
                 ),
               ),
@@ -2385,9 +2751,25 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
         ? File(widget.macroImage!.path)
         : (widget.image != null ? File(widget.image!.path) : null);
     final plantName = widget.diagnosis?.species.name.replaceAll('_', ' ') ?? "Plant Specimen";
-    final conditionName = _selectedVisualTab == 1
-        ? "Macro Symptom Inspection (Shot 2)"
-        : (widget.diagnosis?.diagnosis.conditionName.replaceAll('_', ' ') ?? "Pathology Diagnostics");
+    final String conditionName;
+    if (_selectedVisualTab == 1) {
+      conditionName = "Macro Symptom Inspection (Shot 2)";
+    } else if (widget.diagnosis?.needsUserSoilCheck == true) {
+      conditionName = "Dehydration / Water Stress";
+    } else {
+      final raw = widget.diagnosis?.diagnosis.conditionName ?? "Pathology Diagnostics";
+      if (raw.toLowerCase().contains('abiotic_dehydration') || raw.toLowerCase().contains('underwatering')) {
+        conditionName = "Dehydration / Water Stress";
+      } else if (raw.toLowerCase() == 'dark_spots_necrosis') {
+        conditionName = "Dark Spots & Necrosis";
+      } else if (raw.toLowerCase() == 'white_powdery_residue') {
+        conditionName = "Powdery Mildew";
+      } else if (raw.toLowerCase() == 'yellowing_chlorosis') {
+        conditionName = "Yellowing / Chlorosis";
+      } else {
+        conditionName = raw.replaceAll('_', ' ');
+      }
+    }
 
     final updatedTurns = await Navigator.of(context).push<int>(
       MaterialPageRoute(
@@ -2398,6 +2780,10 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
           plantName: plantName,
           conditionName: conditionName,
           initialQuarterTurns: _cardQuarterTurns,
+          detections: widget.diagnosis?.detections ?? const [],
+          selectedCategory: _selectedCategoryFilter,
+          imageWidth: widget.diagnosis?.imageWidth ?? 0,
+          imageHeight: widget.diagnosis?.imageHeight ?? 0,
         ),
       ),
     );
@@ -2414,9 +2800,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     if (_selectedVisualTab == 1 && widget.macroImage != null) {
       return Image.file(
         File(widget.macroImage!.path),
-        height: 250,
-        width: double.infinity,
-        fit: BoxFit.cover,
+        fit: BoxFit.fill,
       );
     }
 
@@ -2428,9 +2812,7 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
         final Uint8List bytes = base64Decode(cleanB64);
         return Image.memory(
           bytes,
-          height: 250,
-          width: double.infinity,
-          fit: BoxFit.cover,
+          fit: BoxFit.fill,
         );
       } catch (_) {}
     }
@@ -2438,18 +2820,32 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
     if (widget.image != null) {
       return Image.file(
         File(widget.image!.path),
-        height: 250,
-        width: double.infinity,
-        fit: BoxFit.cover,
+        fit: BoxFit.fill,
       );
     }
 
     return Image.asset(
       'assets/images/image_1.png',
-      height: 250,
-      width: double.infinity,
-      fit: BoxFit.cover,
+      fit: BoxFit.fill,
     );
+  }
+
+  ImageProvider? _getPreviewImageProvider(String? base64Str) {
+    if (_selectedVisualTab == 1 && widget.macroImage != null) {
+      return FileImage(File(widget.macroImage!.path));
+    }
+    if (base64Str != null && base64Str.isNotEmpty) {
+      try {
+        final cleanB64 = base64Str.contains(',')
+            ? base64Str.split(',')[1]
+            : base64Str;
+        return MemoryImage(base64Decode(cleanB64));
+      } catch (_) {}
+    }
+    if (widget.image != null) {
+      return FileImage(File(widget.image!.path));
+    }
+    return const AssetImage('assets/images/image_1.png');
   }
 
   Widget _buildSectionTitle(BuildContext context, String title) {
@@ -2579,9 +2975,18 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
         const SizedBox(height: 12),
         SizedBox(
           height: 230,
-          child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance.collection('plant_supplies').snapshots(),
-            builder: (context, snapshot) {
+          child: Builder(
+            builder: (context) {
+              Stream<QuerySnapshot>? supplyStream;
+              try {
+                supplyStream = FirebaseFirestore.instance.collection('plant_supplies').snapshots();
+              } catch (_) {
+                supplyStream = null;
+              }
+
+              return StreamBuilder<QuerySnapshot>(
+                stream: supplyStream,
+                builder: (context, snapshot) {
               List<Product> products = [];
 
               if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
@@ -2690,8 +3095,10 @@ class _PlantDiagnosticScreenState extends State<PlantDiagnosticScreen> {
                 },
               );
             },
-          ),
-        ),
+          );
+        },
+      ),
+    ),
       ],
     );
   }
@@ -2870,6 +3277,10 @@ class DiagnosticFullScreenImageViewer extends StatefulWidget {
   final String plantName;
   final String conditionName;
   final int initialQuarterTurns;
+  final List<SymptomDetection> detections;
+  final String selectedCategory;
+  final int imageWidth;
+  final int imageHeight;
 
   const DiagnosticFullScreenImageViewer({
     super.key,
@@ -2878,6 +3289,10 @@ class DiagnosticFullScreenImageViewer extends StatefulWidget {
     required this.plantName,
     required this.conditionName,
     this.initialQuarterTurns = 0,
+    this.detections = const [],
+    this.selectedCategory = 'all',
+    this.imageWidth = 0,
+    this.imageHeight = 0,
   });
 
   @override
@@ -2890,12 +3305,45 @@ class _DiagnosticFullScreenImageViewerState
   late TransformationController _transformationController;
   late int _quarterTurns;
   Offset? _doubleTapPosition;
+  double _resolvedWidth = 0.0;
+  double _resolvedHeight = 0.0;
 
   @override
   void initState() {
     super.initState();
     _transformationController = TransformationController();
     _quarterTurns = widget.initialQuarterTurns;
+    if (widget.imageWidth > 0 && widget.imageHeight > 0) {
+      _resolvedWidth = widget.imageWidth.toDouble();
+      _resolvedHeight = widget.imageHeight.toDouble();
+    }
+    _resolveImageDimensions();
+  }
+
+  void _resolveImageDimensions() {
+    ImageProvider? provider;
+    if (widget.imageBytes != null && widget.imageBytes!.isNotEmpty) {
+      provider = MemoryImage(widget.imageBytes!);
+    } else if (widget.imageFile != null) {
+      provider = FileImage(widget.imageFile!);
+    } else {
+      provider = const AssetImage('assets/images/image_1.png');
+    }
+
+    provider.resolve(const ImageConfiguration()).addListener(
+      ImageStreamListener((ImageInfo info, bool _) {
+        if (mounted) {
+          final w = info.image.width.toDouble();
+          final h = info.image.height.toDouble();
+          if (w > 0 && h > 0 && (w != _resolvedWidth || h != _resolvedHeight)) {
+            setState(() {
+              _resolvedWidth = w;
+              _resolvedHeight = h;
+            });
+          }
+        }
+      }),
+    );
   }
 
   @override
@@ -2931,24 +3379,77 @@ class _DiagnosticFullScreenImageViewerState
     });
   }
 
-  Widget _buildImage() {
+  Widget _buildRawImage(double width, double height) {
     if (widget.imageBytes != null && widget.imageBytes!.isNotEmpty) {
       return Image.memory(
         widget.imageBytes!,
-        fit: BoxFit.contain,
+        width: width,
+        height: height,
+        fit: BoxFit.fill,
       );
     }
 
     if (widget.imageFile != null) {
       return Image.file(
         widget.imageFile!,
-        fit: BoxFit.contain,
+        width: width,
+        height: height,
+        fit: BoxFit.fill,
       );
     }
 
     return Image.asset(
       'assets/images/image_1.png',
+      width: width,
+      height: height,
+      fit: BoxFit.fill,
+    );
+  }
+
+  Widget _buildZoomableStack() {
+    final double imgW;
+    final double imgH;
+    if (_resolvedWidth > 0 && _resolvedHeight > 0) {
+      imgW = _resolvedWidth;
+      imgH = _resolvedHeight;
+    } else if (widget.imageWidth > 0 && widget.imageHeight > 0) {
+      imgW = widget.imageWidth.toDouble();
+      imgH = widget.imageHeight.toDouble();
+    } else {
+      imgW = 1000.0;
+      imgH = 1000.0;
+    }
+
+    return FittedBox(
       fit: BoxFit.contain,
+      child: SizedBox(
+        width: imgW,
+        height: imgH,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Base Image
+            SizedBox(
+              width: imgW,
+              height: imgH,
+              child: _buildRawImage(imgW, imgH),
+            ),
+            // Highlighted Bounding Box Overlay (baked directly into the image coordinate system)
+            if (widget.detections.isNotEmpty)
+              Positioned.fill(
+                child: CustomPaint(
+                  size: Size(imgW, imgH),
+                  painter: DetectionBoxPainter(
+                    detections: widget.detections,
+                    selectedCategory: widget.selectedCategory,
+                    imageWidth: imgW.toInt(),
+                    imageHeight: imgH.toInt(),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2959,21 +3460,22 @@ class _DiagnosticFullScreenImageViewerState
       body: SafeArea(
         child: Stack(
           children: [
-            // Center Zoomable & Pannable Image Area
+            // Center Zoomable & Pannable Image Area with locked image and boxes
             Positioned.fill(
               child: GestureDetector(
                 onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
                 onDoubleTap: _handleDoubleTap,
                 child: InteractiveViewer(
                   transformationController: _transformationController,
+                  constrained: true,
+                  minScale: 1.0,
+                  maxScale: 4.0,
                   clipBehavior: Clip.none,
-                  minScale: 0.5,
-                  maxScale: 6.0,
                   boundaryMargin: const EdgeInsets.all(40),
                   child: Center(
                     child: RotatedBox(
                       quarterTurns: _quarterTurns,
-                      child: _buildImage(),
+                      child: _buildZoomableStack(),
                     ),
                   ),
                 ),
@@ -3117,12 +3619,13 @@ class _DiagnosticFullScreenImageViewerState
 // CATEGORY-SPECIFIC DETECTED AREA VISUALIZER OVERLAY
 // =============================================================================
 
-class CategoryDetectionOverlay extends StatelessWidget {
+class CategoryDetectionOverlay extends StatefulWidget {
   final Widget child;
   final List<SymptomDetection> detections;
   final String selectedCategory; // 'all', 'microorganism', 'pestInsect', 'rust', 'watering'
   final int imageWidth;
   final int imageHeight;
+  final ImageProvider? imageProvider;
 
   const CategoryDetectionOverlay({
     super.key,
@@ -3131,22 +3634,125 @@ class CategoryDetectionOverlay extends StatelessWidget {
     required this.selectedCategory,
     this.imageWidth = 0,
     this.imageHeight = 0,
+    this.imageProvider,
   });
 
   @override
+  State<CategoryDetectionOverlay> createState() => _CategoryDetectionOverlayState();
+}
+
+class _CategoryDetectionOverlayState extends State<CategoryDetectionOverlay> {
+  double _resolvedWidth = 0;
+  double _resolvedHeight = 0;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveImageDimensions();
+  }
+
+  @override
+  void didUpdateWidget(covariant CategoryDetectionOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.imageProvider != oldWidget.imageProvider ||
+        widget.imageWidth != oldWidget.imageWidth ||
+        widget.imageHeight != oldWidget.imageHeight) {
+      _resolveImageDimensions();
+    }
+  }
+
+  void _resolveImageDimensions() {
+    if (widget.imageWidth > 0 && widget.imageHeight > 0) {
+      _resolvedWidth = widget.imageWidth.toDouble();
+      _resolvedHeight = widget.imageHeight.toDouble();
+      return;
+    }
+
+    final provider = widget.imageProvider;
+    if (provider == null) return;
+
+    _cleanUpStream();
+    final stream = provider.resolve(const ImageConfiguration());
+    _imageStream = stream;
+    _imageListener = ImageStreamListener((ImageInfo info, bool _) {
+      if (mounted) {
+        final w = info.image.width.toDouble();
+        final h = info.image.height.toDouble();
+        if (w > 0 && h > 0 && (_resolvedWidth != w || _resolvedHeight != h)) {
+          setState(() {
+            _resolvedWidth = w;
+            _resolvedHeight = h;
+          });
+        }
+      }
+    });
+    stream.addListener(_imageListener!);
+  }
+
+  void _cleanUpStream() {
+    if (_imageStream != null && _imageListener != null) {
+      _imageStream!.removeListener(_imageListener!);
+    }
+    _imageStream = null;
+    _imageListener = null;
+  }
+
+  @override
+  void dispose() {
+    _cleanUpStream();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (detections.isEmpty) return child;
+    if (widget.detections.isEmpty) return widget.child;
+
+    final double imgW;
+    final double imgH;
+    if (_resolvedWidth > 0 && _resolvedHeight > 0) {
+      imgW = _resolvedWidth;
+      imgH = _resolvedHeight;
+    } else if (widget.imageWidth > 0 && widget.imageHeight > 0) {
+      imgW = widget.imageWidth.toDouble();
+      imgH = widget.imageHeight.toDouble();
+    } else {
+      final maxBoxW = widget.detections.map((d) => d.bbox.length >= 3 ? d.bbox[2] : 0).fold<int>(0, math.max).toDouble();
+      final maxBoxH = widget.detections.map((d) => d.bbox.length >= 4 ? d.bbox[3] : 0).fold<int>(0, math.max).toDouble();
+      imgW = maxBoxW > 0 ? maxBoxW : 1000.0;
+      imgH = maxBoxH > 0 ? maxBoxH : 1000.0;
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        return CustomPaint(
-          foregroundPainter: DetectionBoxPainter(
-            detections: detections,
-            selectedCategory: selectedCategory,
-            imageWidth: imageWidth,
-            imageHeight: imageHeight,
+        return FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: imgW,
+            height: imgH,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                SizedBox(
+                  width: imgW,
+                  height: imgH,
+                  child: widget.child,
+                ),
+                Positioned.fill(
+                  child: CustomPaint(
+                    size: Size(imgW, imgH),
+                    painter: DetectionBoxPainter(
+                      detections: widget.detections,
+                      selectedCategory: widget.selectedCategory,
+                      imageWidth: imgW.toInt(),
+                      imageHeight: imgH.toInt(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          child: child,
         );
       },
     );
@@ -3184,7 +3790,11 @@ class DetectionBoxPainter extends CustomPainter {
 
     final filtered = selectedCategory == 'all'
         ? detections
-        : detections.where((d) => d.categoryId == selectedCategory).toList();
+        : detections.where((d) {
+            final catNorm = d.categoryId.toLowerCase().replaceAll('_', '');
+            final selNorm = selectedCategory.toLowerCase().replaceAll('_', '');
+            return catNorm == selNorm;
+          }).toList();
 
     for (final det in filtered) {
       if (det.bbox.length < 4) continue;
@@ -3268,6 +3878,7 @@ class DetectionBoxPainter extends CustomPainter {
   bool shouldRepaint(covariant DetectionBoxPainter oldDelegate) {
     return oldDelegate.selectedCategory != selectedCategory ||
         oldDelegate.detections != detections ||
+        oldDelegate.detections.length != detections.length ||
         oldDelegate.imageWidth != imageWidth ||
         oldDelegate.imageHeight != imageHeight;
   }

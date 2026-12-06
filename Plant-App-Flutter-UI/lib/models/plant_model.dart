@@ -59,18 +59,31 @@ class Plant {
         petToxicity = petToxicity ?? _defaultToxicityForSpecies(species),
         soilType = soilType ?? _defaultSoilForSpecies(species);
 
+  /// Whether this plant is classified as strictly indoor-only and cannot tolerate rain overflow
+  bool get isIndoorOnly {
+    if (speciesProfile.isIndoorOnly) return true;
+    return PlantSpeciesProfile.isSpeciesIndoorOnly(
+      speciesName: '$name $species',
+      category: speciesProfile.category,
+    );
+  }
+
   /// Environment helpers
-  bool get isIndoor => environment.toLowerCase() != 'outdoor';
+  bool get isIndoor => isIndoorOnly || environment.toLowerCase() != 'outdoor';
   bool get isOutdoor => !isIndoor;
 
   /// Botanical species profile calibration
   PlantSpeciesProfile get speciesProfile => PlantSpeciesProfile.resolveForSpecies(species);
 
-  /// Calibrated 4-tier moisture spectrum thresholds (%)
-  int get criticalMinMoisture => customCriticalMinMoisture ?? speciesProfile.criticalMinMoisture;
-  int get optimalMinMoisture => customOptimalMinMoisture ?? speciesProfile.optimalMinMoisture;
-  int get optimalMaxMoisture => customOptimalMaxMoisture ?? speciesProfile.optimalMaxMoisture;
-  int get overwaterMaxMoisture => customOverwaterMaxMoisture ?? speciesProfile.overwaterMaxMoisture;
+  /// Uniform 4-tier moisture spectrum thresholds (%) across all species:
+  /// - 0% to 9%: Wilting
+  /// - 10% to 24%: Thirsty
+  /// - 25% to 79%: Optimal
+  /// - 80% to 100%: Overwater
+  int get criticalMinMoisture => customCriticalMinMoisture ?? 10;
+  int get optimalMinMoisture => customOptimalMinMoisture ?? 25;
+  int get optimalMaxMoisture => customOptimalMaxMoisture ?? 79;
+  int get overwaterMaxMoisture => customOverwaterMaxMoisture ?? 80;
 
   /// Whether this plant is actively connected to an IoT telemetry probe
   bool get hasIot => iotDeviceId != null && iotDeviceId!.trim().isNotEmpty;
@@ -160,6 +173,7 @@ class Plant {
     int? customOptimalMinMoisture,
     int? customOptimalMaxMoisture,
     int? customOverwaterMaxMoisture,
+    bool clearCustomMoisture = false,
     int? wateringIntervalDays,
     DateTime? lastWatered,
     String? reminderTime,
@@ -171,6 +185,11 @@ class Plant {
     String? soilType,
     String? careNotes,
   }) {
+    final bool effectiveIndoorOnly = PlantSpeciesProfile.isSpeciesIndoorOnly(
+      speciesName: '${name ?? this.name} ${species ?? this.species}',
+    );
+    final String targetEnv = effectiveIndoorOnly ? 'indoor' : (environment ?? this.environment);
+
     return Plant(
       id: id ?? this.id,
       name: name ?? this.name,
@@ -178,11 +197,11 @@ class Plant {
       imageUrl: imageUrl ?? this.imageUrl,
       description: description ?? this.description,
       iotDeviceId: clearIotDevice ? null : (iotDeviceId ?? this.iotDeviceId),
-      environment: environment ?? this.environment,
-      customCriticalMinMoisture: customCriticalMinMoisture ?? this.customCriticalMinMoisture,
-      customOptimalMinMoisture: customOptimalMinMoisture ?? this.customOptimalMinMoisture,
-      customOptimalMaxMoisture: customOptimalMaxMoisture ?? this.customOptimalMaxMoisture,
-      customOverwaterMaxMoisture: customOverwaterMaxMoisture ?? this.customOverwaterMaxMoisture,
+      environment: targetEnv,
+      customCriticalMinMoisture: clearCustomMoisture ? null : (customCriticalMinMoisture ?? this.customCriticalMinMoisture),
+      customOptimalMinMoisture: clearCustomMoisture ? null : (customOptimalMinMoisture ?? this.customOptimalMinMoisture),
+      customOptimalMaxMoisture: clearCustomMoisture ? null : (customOptimalMaxMoisture ?? this.customOptimalMaxMoisture),
+      customOverwaterMaxMoisture: clearCustomMoisture ? null : (customOverwaterMaxMoisture ?? this.customOverwaterMaxMoisture),
       wateringIntervalDays: wateringIntervalDays ?? this.wateringIntervalDays,
       lastWatered: lastWatered ?? this.lastWatered,
       reminderTime: reminderTime ?? this.reminderTime,
@@ -234,10 +253,10 @@ class Plant {
       description: json['description']?.toString() ?? '',
       iotDeviceId: json['iotDeviceId']?.toString(),
       environment: json['environment']?.toString() ?? 'indoor',
-      customCriticalMinMoisture: json['customCriticalMinMoisture'] as int?,
-      customOptimalMinMoisture: json['customOptimalMinMoisture'] as int?,
-      customOptimalMaxMoisture: json['customOptimalMaxMoisture'] as int?,
-      customOverwaterMaxMoisture: json['customOverwaterMaxMoisture'] as int?,
+      customCriticalMinMoisture: (json['customCriticalMinMoisture'] as num?)?.toInt(),
+      customOptimalMinMoisture: (json['customOptimalMinMoisture'] as num?)?.toInt(),
+      customOptimalMaxMoisture: (json['customOptimalMaxMoisture'] as num?)?.toInt(),
+      customOverwaterMaxMoisture: (json['customOverwaterMaxMoisture'] as num?)?.toInt(),
       wateringIntervalDays: json['wateringIntervalDays'] is int
           ? json['wateringIntervalDays'] as int
           : (int.tryParse(json['wateringIntervalDays']?.toString() ?? '') ?? _defaultIntervalForSpecies(species)),

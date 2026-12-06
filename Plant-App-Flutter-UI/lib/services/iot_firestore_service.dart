@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
@@ -36,6 +37,9 @@ class IotFirestoreService {
   Stream<IotDevice?> streamDevice(String deviceId) {
     return _devicesCol.doc(deviceId).snapshots().map((snapshot) {
       if (!snapshot.exists || snapshot.data() == null) return null;
+      if (!snapshot.metadata.hasPendingWrites) {
+        IotDevice.recordLiveSignal(snapshot.id);
+      }
       final data = snapshot.data()!;
       data['id'] = snapshot.id;
       return IotDevice.fromMap(data);
@@ -67,6 +71,11 @@ class IotFirestoreService {
         .where('linkedUserIds', arrayContains: uid)
         .snapshots()
         .asyncMap((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.modified) {
+          IotDevice.recordLiveSignal(change.doc.id);
+        }
+      }
       final List<IotDevice> list = snapshot.docs.map((doc) {
         final data = doc.data();
         data['id'] = doc.id;
@@ -283,6 +292,40 @@ class IotFirestoreService {
     );
   }
 
+  /// Persist 4-tier custom moisture boundary points (Wilting / Thirsty / Optimal / Overwater)
+  Future<void> updateCustomMoistureLevels(
+    String deviceId, {
+    required int criticalMinMoisture,
+    required int optimalMinMoisture,
+    required int optimalMaxMoisture,
+    required int overwaterMaxMoisture,
+    required bool resetToDefault,
+  }) async {
+    await _devicesCol.doc(deviceId).set({
+      'customCriticalMinMoisture': resetToDefault ? null : criticalMinMoisture,
+      'customOptimalMinMoisture': resetToDefault ? null : optimalMinMoisture,
+      'customOptimalMaxMoisture': resetToDefault ? null : optimalMaxMoisture,
+      'customOverwaterMaxMoisture': resetToDefault ? null : overwaterMaxMoisture,
+      'lowThreshold': optimalMinMoisture,
+      'lowMoistureThreshold': optimalMinMoisture,
+      'highThreshold': optimalMaxMoisture,
+      'highMoistureThreshold': optimalMaxMoisture,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    await addDeviceLog(
+      deviceId,
+      title: resetToDefault
+          ? 'Moisture Levels Reset to Default'
+          : 'Custom Moisture Levels Saved',
+      detail: 'Wilting: 0-${criticalMinMoisture - 1}%, '
+          'Thirsty: $criticalMinMoisture-${optimalMinMoisture - 1}%, '
+          'Optimal: $optimalMinMoisture-$optimalMaxMoisture%, '
+          'Overwater: $overwaterMaxMoisture-100%.',
+      type: IotLogType.system,
+    );
+  }
+
   /// Update the IoT device's physical site location (permanently bound to Firestore)
   Future<void> updateDeviceLocation(String deviceId, UserLocation location) async {
     await _devicesCol.doc(deviceId).set({
@@ -411,25 +454,64 @@ class IotFirestoreService {
 
   /// Trigger a manual water pulse (e.g. 3 to 5 seconds) via pendingCommand in Firestore
   Future<void> triggerManualPulse(String deviceId, {int durationSeconds = 3}) async {
-    final cmdId = 'cmd_${DateTime.now().millisecondsSinceEpoch}';
-    await _devicesCol.doc(deviceId).set({
-      'pendingCommand': {
-        'command': 'PULSE',
-        'commandId': cmdId,
-        'durationSeconds': durationSeconds,
-        'timestamp': FieldValue.serverTimestamp(),
-        'executed': false,
-      },
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    try {
+      final cmdId = 'cmd_${DateTime.now().millisecondsSinceEpoch}';
+      await _devicesCol.doc(deviceId).set({
+        'pendingCommand': {
+          'command': 'PULSE',
+          'commandId': cmdId,
+          'durationSeconds': durationSeconds,
+          'maxCycles': 1,
+          'timestamp': FieldValue.serverTimestamp(),
+          'executed': false,
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
-    await addDeviceLog(
-      deviceId,
-      title: 'Manual Watering Triggered',
-      detail: 'Quick water command ($durationSeconds seconds) dispatched via Cloud Firestore.',
-      type: IotLogType.watering,
-      durationSeconds: durationSeconds,
-    );
+      await addDeviceLog(
+        deviceId,
+        title: 'Manual Watering Triggered',
+        detail: 'Power-safe quick water command ($durationSeconds seconds) dispatched via Cloud Firestore.',
+        type: IotLogType.watering,
+        durationSeconds: durationSeconds,
+      );
+    } catch (e) {
+      debugPrint('[IoT Firestore] Note on triggerManualPulse: $e');
+    }
+  }
+
+  /// Trigger closed-loop Smart Hydrate to reach target moisture (up to maxCycles)
+  Future<void> triggerSmartHydrate(
+    String deviceId, {
+    int targetMoisture = 70,
+    int maxCycles = 5,
+    int burstSeconds = 3,
+  }) async {
+    try {
+      final cmdId = 'cmd_hydrate_${DateTime.now().millisecondsSinceEpoch}';
+      await _devicesCol.doc(deviceId).set({
+        'pendingCommand': {
+          'command': 'SMART_HYDRATE',
+          'commandId': cmdId,
+          'targetMoisture': targetMoisture,
+          'maxCycles': maxCycles,
+          'burstSeconds': burstSeconds,
+          'timestamp': FieldValue.serverTimestamp(),
+          'executed': false,
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      await addDeviceLog(
+        deviceId,
+        title: 'Smart Hydrate Dispatched',
+        detail: 'Closed-loop hydration to $targetMoisture% (max $maxCycles cycles, ${burstSeconds}s pulses) dispatched via Cloud Firestore.',
+        type: IotLogType.watering,
+        durationSeconds: burstSeconds,
+      );
+    } catch (e) {
+      debugPrint('[IoT Firestore] Note on triggerSmartHydrate: $e');
+    }
   }
 
   /// Set pump state (START/STOP)
@@ -452,6 +534,28 @@ class IotFirestoreService {
       detail: isRunning ? 'Emergency/Manual pump started.' : 'Pump stopped.',
       type: IotLogType.watering,
     );
+  }
+
+  /// Immediately clears any pending pulse/pump command to break any potential hardware loops
+  Future<void> clearPendingCommand(String deviceId) async {
+    try {
+      await _devicesCol.doc(deviceId).set({
+        'pendingCommand': {
+          'command': 'NONE',
+          'executed': true,
+          'timestamp': FieldValue.serverTimestamp(),
+        },
+        'isPumpRunning': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      await addDeviceLog(
+        deviceId,
+        title: 'Command Queue Cleared',
+        detail: 'Pending commands acknowledged and reset to prevent hardware retry loops.',
+        type: IotLogType.system,
+      );
+    } catch (_) {}
   }
 
   /// Strict 1-to-1 Plant linking.

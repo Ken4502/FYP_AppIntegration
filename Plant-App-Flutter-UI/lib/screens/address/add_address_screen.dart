@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/models/address_model.dart';
 import 'package:urbangreen/services/user_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class AddAddressScreen extends StatefulWidget {
   final String uid;
@@ -130,12 +131,7 @@ class AddAddressScreenState extends State<AddAddressScreen> {
                         prefixIcon: Icon(Icons.home_outlined),
                         hintText: 'e.g. 123 Jalan Botanika',
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Please enter a street address';
-                        }
-                        return null;
-                      },
+                      validator: FormValidators.validateStreet,
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -149,12 +145,7 @@ class AddAddressScreenState extends State<AddAddressScreen> {
                               prefixIcon: Icon(Icons.location_city_outlined),
                               hintText: 'e.g. Petaling Jaya',
                             ),
-                            validator: (value) {
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Required';
-                              }
-                              return null;
-                            },
+                            validator: FormValidators.validateCity,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -167,12 +158,7 @@ class AddAddressScreenState extends State<AddAddressScreen> {
                               prefixIcon: Icon(Icons.map_outlined),
                               hintText: 'e.g. Selangor',
                             ),
-                            validator: (value) {
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Required';
-                              }
-                              return null;
-                            },
+                            validator: FormValidators.validateState,
                           ),
                         ),
                       ],
@@ -187,12 +173,7 @@ class AddAddressScreenState extends State<AddAddressScreen> {
                         prefixIcon: Icon(Icons.markunread_mailbox_outlined),
                         hintText: 'e.g. 47400',
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Please enter a postal code';
-                        }
-                        return null;
-                      },
+                      validator: FormValidators.validatePostcode,
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(

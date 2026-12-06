@@ -15,6 +15,7 @@ import 'iot_setup_wizard_screen.dart';
 import 'iot_settings_screen.dart';
 import '../../components/iot_connection_guide_sheet.dart';
 import '../../components/city_picker_sheet.dart';
+import '../../components/moisture_threshold_customizer_sheet.dart';
 import '../garden/edit_plant_screen.dart';
 
 class IotDetailsScreen extends StatefulWidget {
@@ -794,7 +795,7 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _SmartHydrateModal(
+      builder: (ctx) => SmartHydrateModal(
         device: _effectiveDevice,
         plant: plant,
         weatherData: _weatherData,
@@ -2274,28 +2275,88 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
           ),
           const SizedBox(height: 10),
 
-          // Species 4-Tier Moisture Spectrum Strip
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: isDark ? kDarkSurfaceColor : kBackgroundColor,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                _buildMiniSpectrumIndicator('Wilting', '<$tCrit%', const Color(0xFFDC2626)),
-                const SizedBox(width: 4),
-                _buildMiniSpectrumIndicator('Thirsty', '$tCrit-$tOptMin%', const Color(0xFFD97706)),
-                const SizedBox(width: 4),
-                _buildMiniSpectrumIndicator('Optimal', '$tOptMin-$tOptMax%', const Color(0xFF16A34A)),
-                const SizedBox(width: 4),
-                _buildMiniSpectrumIndicator('Overwater', '>$tMax%', const Color(0xFFB91C1C)),
-              ],
-            ),
+          // Species 4-Tier Moisture Spectrum Strip + Customize Water Levels Button
+          Builder(
+            builder: (ctx) {
+              final int wiltingMax = tCrit - 1;
+              final int thirstyMax = tOptMin - 1;
+              final bool hasCustom = assignedPlant != null &&
+                  (assignedPlant.customCriticalMinMoisture != null ||
+                      assignedPlant.customOptimalMinMoisture != null ||
+                      assignedPlant.customOverwaterMaxMoisture != null);
+
+              return Container(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                decoration: BoxDecoration(
+                  color: isDark ? kDarkSurfaceColor : kBackgroundColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: isDark ? kDarkBorderSubtle : kBorderSubtle),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        _buildMiniSpectrumIndicator('Wilting', '0-$wiltingMax%', const Color(0xFFDC2626)),
+                        const SizedBox(width: 4),
+                        _buildMiniSpectrumIndicator('Thirsty', '$tCrit-$thirstyMax%', const Color(0xFFD97706)),
+                        const SizedBox(width: 4),
+                        _buildMiniSpectrumIndicator('Optimal', '$tOptMin-$tOptMax%', const Color(0xFF16A34A)),
+                        const SizedBox(width: 4),
+                        _buildMiniSpectrumIndicator('Overwater', '$tMax-100%', const Color(0xFFB91C1C)),
+                      ],
+                    ),
+                    if (assignedPlant != null) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          key: const Key('customizeSoilMoistureLevelsBtn'),
+                          onPressed: () => _openMoistureThresholdCustomizer(dev, assignedPlant),
+                          icon: const Icon(Icons.tune_rounded, size: 15),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Customize Water Levels',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: (hasCustom ? kPrimaryColor : Colors.grey).withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  hasCustom ? 'Custom' : 'Default',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: hasCustom ? kPrimaryColor : (isDark ? kDarkTextSecondary : kTextSecondary),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: kPrimaryColor,
+                            side: BorderSide(color: kPrimaryColor.withValues(alpha: 0.4)),
+                            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
           ),
 
-          // Dynamic Alert / Advisory Banners
-          if (_moisturePercent < tCrit) ...[
+          // Dynamic Alert / Advisory Banners (calibrates automatically to custom thresholds)
+          if (_moisturePercent <= (tCrit - 1)) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
@@ -2312,14 +2373,16 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '🚨 Critical Drought Alert ($_moisturePercent% < $tCrit%): Soil is critically dry! Severe risk of root desiccation and leaf wilt. Immediate hydration recommended.',
+                      willRainToday
+                          ? '🚨 Critical Wilting Alert ($_moisturePercent% <= ${tCrit - 1}%): Soil is critically dry! Rain is forecast soon. You can give a survival pulse to $tCrit% minimum or wait for rain.'
+                          : '🚨 Critical Wilting Alert ($_moisturePercent% <= ${tCrit - 1}%): Soil is critically dry! Severe risk of foliar cellular wilt. Immediate hydration recommended.',
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C), height: 1.3),
                     ),
                   ),
                 ],
               ),
             ),
-          ] else if (_moisturePercent > tMax) ...[
+          ] else if (_moisturePercent >= tMax) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
@@ -2336,14 +2399,14 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '⚠️ Overwater Warning ($_moisturePercent% > $tMax%): Soil is saturated and waterlogged. Risk of root rot and oxygen deprivation. Halt all irrigation and ensure drainage.',
+                      '⚠️ Overwater Warning ($_moisturePercent% >= $tMax%): Soil is saturated and waterlogged. Risk of root rot and oxygen deprivation. Halt all irrigation and ensure drainage.',
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF991B1B), height: 1.3),
                     ),
                   ),
                 ],
               ),
             ),
-          ] else if (_moisturePercent < tOptMin) ...[
+          ] else if (_moisturePercent <= (tOptMin - 1)) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
@@ -2362,8 +2425,8 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
                   Expanded(
                     child: Text(
                       willRainToday
-                          ? '🌧️ Rain Expected Today: Soil is nearing low ($_moisturePercent%), but rainfall will hydrate naturally without pump action.'
-                          : '💧 Soil Running Low: Soil moisture is nearing the dry side ($_moisturePercent% < $tOptMin%). Time to water or tap Smart Hydrate.',
+                          ? '🌧️ Rain Forecast Today: Soil is thirsty ($_moisturePercent% <= ${tOptMin - 1}%), but rainfall will hydrate naturally without pump action.'
+                          : '💧 Soil is Thirsty: Soil moisture is low ($_moisturePercent% <= ${tOptMin - 1}%). Water until at least ${dev.calculateDynamicTargetMoisture(_weatherData, plant: assignedPlant)}% optimal moisture or ignore.',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -4167,35 +4230,91 @@ class _IotDetailsScreenState extends State<IotDetailsScreen>
     );
   }
 
-  // Helpers calibrated with botanical species & 4-tier moisture spectrum
+  Future<void> _openMoistureThresholdCustomizer(IotDevice dev, Plant assignedPlant) async {
+    await showMoistureThresholdCustomizerSheet(
+      context,
+      plantName: assignedPlant.name,
+      initialPoint1: assignedPlant.criticalMinMoisture,
+      initialPoint2: assignedPlant.optimalMinMoisture,
+      initialPoint3: assignedPlant.overwaterMaxMoisture,
+      onConfirm: (config) async {
+        final bool isDef = config.isDefault;
+        final Plant updatedPlant = isDef
+            ? assignedPlant.copyWith(clearCustomMoisture: true)
+            : assignedPlant.copyWith(
+                customCriticalMinMoisture: config.point1,
+                customOptimalMinMoisture: config.point2,
+                customOptimalMaxMoisture: config.optimalMax,
+                customOverwaterMaxMoisture: config.point3,
+              );
+
+        _plantService.updatePlant(updatedPlant);
+
+        setState(() {
+          _liveDevice = dev.copyWith(
+            clearCustomMoisture: isDef,
+            customCriticalMinMoisture: isDef ? null : config.point1,
+            customOptimalMinMoisture: isDef ? null : config.point2,
+            customOptimalMaxMoisture: isDef ? null : config.optimalMax,
+            customOverwaterMaxMoisture: isDef ? null : config.point3,
+            lowMoistureThreshold: config.point2,
+            highMoistureThreshold: config.optimalMax,
+          );
+        });
+
+        try {
+          await _firestoreService.updateCustomMoistureLevels(
+            dev.id,
+            criticalMinMoisture: config.point1,
+            optimalMinMoisture: config.point2,
+            optimalMaxMoisture: config.optimalMax,
+            overwaterMaxMoisture: config.point3,
+            resetToDefault: isDef,
+          );
+        } catch (_) {}
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isDef
+                    ? 'Soil moisture levels restored to defaults (0-9%, 10-24%, 25-79%, 80-100%).'
+                    : 'Custom moisture levels saved: Wilting ${config.wiltingRangeLabel}, Thirsty ${config.thirstyRangeLabel}, Optimal ${config.optimalRangeLabel}, Overwater ${config.overwaterRangeLabel}.',
+              ),
+              backgroundColor: kPrimaryColor,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  // Helpers calibrated with 4-tier moisture spectrum (supports custom user overrides)
   Color _getMoistureColor(int moisture, [Plant? plant]) {
     final p = plant ?? _plantService.getPlantForDevice(widget.device.id);
-    final tCrit = p?.criticalMinMoisture ?? 15;
-    final tOptMin = p?.optimalMinMoisture ?? 20;
-    final tOptMax = p?.optimalMaxMoisture ?? 65;
-    final tMax = p?.overwaterMaxMoisture ?? 78;
+    final int tCrit = p?.criticalMinMoisture ?? _effectiveDevice.customCriticalMinMoisture ?? 10;
+    final int tOptMin = p?.optimalMinMoisture ?? _effectiveDevice.customOptimalMinMoisture ?? 25;
+    final int tMax = p?.overwaterMaxMoisture ?? _effectiveDevice.customOverwaterMaxMoisture ?? 80;
 
-    if (moisture < tCrit) return const Color(0xFFDC2626); // Critical Drought - Red
-    if (moisture < tOptMin) return const Color(0xFFD97706); // Thirsty/Dry - Amber
-    if (moisture <= tOptMax) return kStatusSuccess; // Optimal - Green
-    if (moisture <= tMax) return const Color(0xFF0284C7); // Well Hydrated - Blue
-    return const Color(0xFFB91C1C); // Overwatered / Saturated - Deep Red
+    if (moisture < tCrit) return const Color(0xFFDC2626); // Wilting - Red
+    if (moisture < tOptMin) return const Color(0xFFD97706); // Thirsty - Amber
+    if (moisture < tMax) return kStatusSuccess; // Optimal - Green
+    return const Color(0xFFB91C1C); // Overwater - Deep Red
   }
 
   String _getMoistureStatusLabel(int moisture, [Plant? plant]) {
     final p = plant ?? _plantService.getPlantForDevice(widget.device.id);
-    final tCrit = p?.criticalMinMoisture ?? 15;
-    final tOptMin = p?.optimalMinMoisture ?? 20;
-    final tOptMax = p?.optimalMaxMoisture ?? 65;
-    final tMax = p?.overwaterMaxMoisture ?? 78;
-    final isRainExpected = (p == null || p.isOutdoor) && (_weatherData?.isRainGuardActive == true);
+    final int tCrit = p?.criticalMinMoisture ?? _effectiveDevice.customCriticalMinMoisture ?? 10;
+    final int tOptMin = p?.optimalMinMoisture ?? _effectiveDevice.customOptimalMinMoisture ?? 25;
+    final int tMax = p?.overwaterMaxMoisture ?? _effectiveDevice.customOverwaterMaxMoisture ?? 80;
+    final isRainExpected = (p == null || p.isOutdoor) && ((_weatherData?.willRainToday ?? false) || (_weatherData?.isRainGuardActive ?? false));
 
-    if (moisture < tCrit) return 'Critical Drought ⚠️';
+    if (moisture < tCrit) return 'Wilting ⚠️';
     if (moisture < tOptMin) {
-      return isRainExpected ? 'Thirsty (Rain Expected)' : 'Soil Low (Due for Water)';
+      return isRainExpected ? 'Thirsty (Rain Expected Soon)' : 'Thirsty (Due for Water)';
     }
-    if (moisture <= tOptMax) return 'Optimal Hydration';
-    if (moisture <= tMax) return 'Well Hydrated';
+    if (moisture < tMax) return 'Optimal Hydration';
     return '⚠️ Overwatered';
   }
 }
@@ -4245,7 +4364,7 @@ class _SparklinePainter extends CustomPainter {
 // ===========================================================================
 // SMART HYDRATE TO OPTIMAL MODAL (PULSE-AND-SOAK CLOSED LOOP WORKFLOW)
 // ===========================================================================
-class _SmartHydrateModal extends StatefulWidget {
+class SmartHydrateModal extends StatefulWidget {
   final IotDevice device;
   final Plant? plant;
   final WeatherData? weatherData;
@@ -4253,7 +4372,8 @@ class _SmartHydrateModal extends StatefulWidget {
   final IotFirestoreService firestoreService;
   final ValueChanged<int> onMoistureUpdated;
 
-  const _SmartHydrateModal({
+  const SmartHydrateModal({
+    super.key,
     required this.device,
     required this.plant,
     this.weatherData,
@@ -4263,10 +4383,10 @@ class _SmartHydrateModal extends StatefulWidget {
   });
 
   @override
-  State<_SmartHydrateModal> createState() => _SmartHydrateModalState();
+  State<SmartHydrateModal> createState() => _SmartHydrateModalState();
 }
 
-class _SmartHydrateModalState extends State<_SmartHydrateModal> {
+class _SmartHydrateModalState extends State<SmartHydrateModal> {
   late int _moisture;
   late int _targetMoisture;
   late int _optMinMoisture;
@@ -4274,23 +4394,26 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
   late int _overwaterMax;
 
   int _cycle = 0;
-  final int _maxCycles = 3;
   bool _isRunning = false;
-  String _phase = 'idle'; // 'idle', 'already_optimal', 'pulsing', 'soaking', 'completed', 'aborted'
-  int _soakSecondsRemaining = 10;
-  Timer? _soakTimer;
+  String _phase = 'idle'; // 'idle', 'already_optimal', 'hydrating', 'completed', 'aborted'
+  Timer? _monitorTimer;
+  DateTime? _hydrationStartTime;
   String _statusMessage = '';
 
   @override
   void initState() {
     super.initState();
     _moisture = widget.currentMoisture;
-    _targetMoisture = widget.device.calculateDynamicTargetMoisture(widget.weatherData);
-    _optMinMoisture = widget.plant?.optimalMinMoisture ?? 30;
-    _critMinMoisture = widget.plant?.criticalMinMoisture ?? 15;
-    _overwaterMax = widget.plant?.overwaterMaxMoisture ?? 78;
+    _optMinMoisture = widget.plant?.optimalMinMoisture ?? widget.device.customOptimalMinMoisture ?? 25;
+    _critMinMoisture = widget.plant?.criticalMinMoisture ?? widget.device.customCriticalMinMoisture ?? 10;
+    _overwaterMax = widget.plant?.overwaterMaxMoisture ?? widget.device.customOverwaterMaxMoisture ?? 80;
+    final int optMax = widget.plant?.optimalMaxMoisture ?? (_overwaterMax - 1);
+    _targetMoisture = widget.device.calculateDynamicTargetMoisture(widget.weatherData, plant: widget.plant);
+    if (_targetMoisture > optMax) {
+      _targetMoisture = ((_optMinMoisture + optMax) ~/ 2).clamp(_optMinMoisture, optMax);
+    }
 
-    final explanation = widget.device.getDynamicWateringExplanation(widget.weatherData);
+    final explanation = widget.device.getDynamicWateringExplanation(widget.weatherData, plant: widget.plant);
 
     if (_moisture >= _targetMoisture) {
       _phase = 'already_optimal';
@@ -4298,113 +4421,99 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
           'Soil moisture is currently at $_moisture%, which satisfies or exceeds the dynamic target ($_targetMoisture%).\n\n$explanation';
     } else {
       _statusMessage =
-          'Soil moisture is at $_moisture% (Dynamic target: $_targetMoisture%).\n\n$explanation\n\nWater will be applied using the Pulse-and-Soak protocol: 3-second gentle pulses followed by a 10-second soak window.';
+          'Soil moisture is at $_moisture% (Dynamic target: $_targetMoisture% min).\n\n$explanation\n\nWater will be applied using the power-safe Pulse-and-Soak protocol: 3-second gentle pulses followed by 10-second soak intervals until reaching at least $_targetMoisture%.';
     }
   }
 
   @override
   void dispose() {
-    _soakTimer?.cancel();
+    _monitorTimer?.cancel();
+    if (_isRunning) {
+      widget.firestoreService.clearPendingCommand(widget.device.id);
+    }
     super.dispose();
   }
 
   Future<void> _startHydration() async {
+    _hydrationStartTime = DateTime.now();
     setState(() {
       _isRunning = true;
       _cycle = 1;
-      _phase = 'pulsing';
-      _statusMessage = 'Cycle 1/$_maxCycles: Dispatched 3-second hardware pulse...';
-    });
-
-    await _executeCycle();
-  }
-
-  Future<void> _executeCycle() async {
-    if (!mounted || !_isRunning) return;
-
-    setState(() {
-      _phase = 'pulsing';
-      _statusMessage = 'Cycle $_cycle/$_maxCycles: Actuating hardware pump (3s pulse)...';
+      _phase = 'hydrating';
+      _statusMessage =
+          'Command sent! ESP32 has turned off Wi-Fi to preserve the 5V rail and is running pulse-and-soak cycles locally at the edge. Awaiting cloud telemetry sync...';
     });
 
     try {
-      await widget.firestoreService.triggerManualPulse(widget.device.id, durationSeconds: 3);
+      final int target = _targetMoisture >= 70 ? _targetMoisture : 70;
+      await widget.firestoreService.triggerSmartHydrate(
+        widget.device.id,
+        targetMoisture: target,
+        maxCycles: 5,
+        burstSeconds: 3,
+      );
     } catch (e) {
-      debugPrint('Pulse trigger error: $e');
+      debugPrint('Smart hydrate trigger error: $e');
     }
 
-    if (!mounted || !_isRunning) return;
-
-    // Start 10-second soak interval
-    setState(() {
-      _phase = 'soaking';
-      _soakSecondsRemaining = 10;
-      _statusMessage = 'Cycle $_cycle/$_maxCycles: Root zone percolation & diffusion (10s soak)...';
-    });
-
-    _soakTimer?.cancel();
-    _soakTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+    _monitorTimer?.cancel();
+    int secondsElapsed = 0;
+    _monitorTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
       if (!mounted) {
         timer.cancel();
         return;
       }
+      secondsElapsed += 3;
 
-      if (_soakSecondsRemaining > 1) {
+      if (_isRunning && _phase == 'hydrating') {
         setState(() {
-          _soakSecondsRemaining--;
+          _statusMessage =
+              'Edge watering in progress (${secondsElapsed}s elapsed)... ESP32 is running power-safe pulse & soak cycles until reaching $_targetMoisture% min.';
         });
-      } else {
-        timer.cancel();
-        await _evaluateTelemetry();
+      }
+
+      try {
+        final updatedDev = await widget.firestoreService.getDevice(widget.device.id);
+        if (updatedDev != null) {
+          final newM = updatedDev.moisturePercentInt;
+          final lastWatered = updatedDev.lastWateredAt;
+          final isPendingCleared = updatedDev.pendingCommand == null || updatedDev.pendingCommand!['executed'] == true;
+
+          final isNewlyWatered = lastWatered != null &&
+              _hydrationStartTime != null &&
+              lastWatered.isAfter(_hydrationStartTime!.subtract(const Duration(seconds: 5)));
+
+          if ((isNewlyWatered && isPendingCleared) || newM >= _targetMoisture || secondsElapsed >= 75) {
+            timer.cancel();
+            setState(() {
+              _moisture = newM;
+            });
+            widget.onMoistureUpdated(newM);
+
+            if (newM >= _targetMoisture) {
+              _finalizeHydration(
+                summary: '🎉 Target reached! Soil moisture is now at $newM% (Optimal target: $_targetMoisture% satisfied).',
+              );
+            } else if (newM > widget.currentMoisture) {
+              _finalizeHydration(
+                summary: '✅ Watering cycle completed. Soil moisture increased from ${widget.currentMoisture}% to $newM%.',
+              );
+            } else {
+              _finalizeHydration(
+                summary: 'Watering cycle finished. Current soil moisture is at $newM%.',
+              );
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Monitoring telemetry check error: $e');
       }
     });
   }
 
-  Future<void> _evaluateTelemetry() async {
-    if (!mounted || !_isRunning) return;
-
-    setState(() {
-      _phase = 'evaluating';
-      _statusMessage = 'Fetching updated soil probe telemetry...';
-    });
-
-    // Refresh telemetry from Firestore
-    final updatedDev = await widget.firestoreService.getDevice(widget.device.id);
-    if (updatedDev?.moistureLevel != null) {
-      final newM = updatedDev!.moisturePercentInt;
-      setState(() {
-        _moisture = newM;
-      });
-      widget.onMoistureUpdated(newM);
-    }
-
-    if (!mounted) return;
-
-    // Check target reached
-    if (_moisture >= _targetMoisture) {
-      _finalizeHydration(
-        summary: '🎉 Target reached! Soil moisture is now at $_moisture% (Optimal: $_targetMoisture%).',
-      );
-      return;
-    }
-
-    // Check safety cap
-    if (_cycle >= _maxCycles) {
-      _finalizeHydration(
-        summary: 'Safety cap reached (3 pulses completed). Current moisture is $_moisture%. Allowed soil time to absorb before further irrigation.',
-      );
-      return;
-    }
-
-    // Continue to next cycle
-    setState(() {
-      _cycle++;
-    });
-    await _executeCycle();
-  }
-
   void _finalizeHydration({required String summary}) {
-    _soakTimer?.cancel();
+    _monitorTimer?.cancel();
+    widget.firestoreService.clearPendingCommand(widget.device.id);
     setState(() {
       _isRunning = false;
       _phase = 'completed';
@@ -4430,7 +4539,8 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
   }
 
   void _abortHydration() {
-    _soakTimer?.cancel();
+    _monitorTimer?.cancel();
+    widget.firestoreService.clearPendingCommand(widget.device.id);
     setState(() {
       _isRunning = false;
       _phase = 'aborted';
@@ -4505,7 +4615,7 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
                 IconButton(
                   icon: const Icon(Icons.close_rounded),
                   onPressed: () {
-                    _soakTimer?.cancel();
+                    _monitorTimer?.cancel();
                     Navigator.pop(context);
                   },
                 ),
@@ -4538,7 +4648,7 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
                   Expanded(
                     child: Text(
                       isIndoor
-                          ? 'Sheltered Indoor Specimen • Target: 65% Fixed'
+                          ? 'Sheltered Indoor Specimen • Target: $_targetMoisture% Minimum'
                           : 'Outdoor Specimen • Target: $_targetMoisture% Weather-Adaptive',
                       style: TextStyle(
                         fontSize: 11,
@@ -4668,27 +4778,7 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_phase == 'soaking')
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          CircularProgressIndicator(
-                            value: _soakSecondsRemaining / 10.0,
-                            strokeWidth: 3,
-                            color: const Color(0xFF2563EB),
-                            backgroundColor: Colors.blue.shade100,
-                          ),
-                          Text(
-                            '$_soakSecondsRemaining',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (_phase == 'pulsing')
+                  if (_phase == 'pulsing' || _phase == 'hydrating' || _phase == 'soaking')
                     const SizedBox(
                       width: 24,
                       height: 24,
@@ -4704,10 +4794,10 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _phase == 'soaking'
-                              ? 'Pulse-and-Soak Absorption'
-                              : (_phase == 'pulsing'
-                                  ? 'Actuating Hardware Pump'
+                          _phase == 'hydrating' || _phase == 'pulsing'
+                              ? 'Power-Safe Edge Hydration Active'
+                              : (_phase == 'soaking'
+                                  ? 'Pulse-and-Soak Absorption'
                                   : (_phase == 'completed'
                                       ? 'Hydration Complete'
                                       : (_phase == 'already_optimal' ? 'Healthy Hydration' : 'Pulse-and-Soak Protocol'))),
@@ -4716,7 +4806,9 @@ class _SmartHydrateModalState extends State<_SmartHydrateModal> {
                             fontWeight: FontWeight.bold,
                             color: _phase == 'completed' || _phase == 'already_optimal'
                                 ? const Color(0xFF15803D)
-                                : (_phase == 'soaking' ? const Color(0xFF1D4ED8) : (isDark ? kDarkTextPrimary : kTextPrimary)),
+                                : (_phase == 'hydrating' || _phase == 'pulsing'
+                                    ? kPrimaryColor
+                                    : (_phase == 'soaking' ? const Color(0xFF1D4ED8) : (isDark ? kDarkTextPrimary : kTextPrimary))),
                           ),
                         ),
                         const SizedBox(height: 3),

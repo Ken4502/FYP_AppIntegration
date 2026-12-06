@@ -225,7 +225,7 @@ class _IotSetupWizardScreenState extends State<IotSetupWizardScreen> {
         _detectedDeviceId = targetDeviceId;
         _isSendingToSoftAp = false;
         _currentStep = 2;
-        _countdownSeconds = 25;
+        _countdownSeconds = 20;
         _statusMessage = 'ESP32 connected to "$ssid". Verifying Cloud Firestore connection...';
       });
 
@@ -372,7 +372,7 @@ class _IotSetupWizardScreenState extends State<IotSetupWizardScreen> {
       setupToken: setupToken,
       deviceId: deviceId,
       ssid: ssid,
-      timeout: const Duration(seconds: 25),
+      timeout: const Duration(seconds: 20),
     ).then((result) {
       _countdownTimer?.cancel();
       if (!mounted) return;
@@ -1038,10 +1038,12 @@ class _IotSetupWizardScreenState extends State<IotSetupWizardScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Your sensor probe is registered in Cloud Firestore. Automatic watering is turned OFF by default for safety until you configure it.',
+            Text(
+              _statusMessage.isNotEmpty
+                  ? _statusMessage
+                  : 'Successfully connected! Please ensure your phone is connected to the internet and tap the built-in Refresh button on the dashboard to view your live probe.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: kTextSecondary, height: 1.4),
+              style: const TextStyle(fontSize: 12, color: kTextSecondary, height: 1.4),
             ),
             const SizedBox(height: 20),
 
@@ -1120,7 +1122,7 @@ class _IotSetupWizardScreenState extends State<IotSetupWizardScreen> {
           Text(
             _statusMessage.isNotEmpty
                 ? _statusMessage
-                : 'The ESP32 failed to reach the router or Cloud Firestore after 20 seconds. It will automatically reopen its grace hotspot.',
+                : 'Connection timed out. Please reconnect your phone to the ESP32 hotspot (ESP32_Plant_Irrigation) and try again.',
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 12, color: kTextSecondary, height: 1.4),
           ),

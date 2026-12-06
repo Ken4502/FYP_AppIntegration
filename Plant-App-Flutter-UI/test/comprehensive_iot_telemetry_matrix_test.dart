@@ -219,4 +219,73 @@ void main() {
       expect(plant.iotDeviceId, equals('iot_esp32_probe_01'));
     });
   });
+
+  group('IotDevice Clock Desync Resilience & Live Presence Testing', () {
+    test('Device with stale/desynced lastSeen stays isOnline=true when live telemetry is recorded', () {
+      final staleDate = DateTime.now().subtract(const Duration(days: 1)); // 24 hours stale (ESP32 NTP bug)
+      final dev = IotDevice(
+        id: 'dev_resilient_01',
+        name: 'Resilient Living Room Probe',
+        lastSeen: staleDate,
+        systemState: 'CONNECTED_ONLINE',
+      );
+
+      // Without live signal and outside grace, it would be offline:
+      // Record a live signal from incoming telemetry
+      IotDevice.recordLiveSignal('dev_resilient_01');
+
+      expect(dev.isOnline, isTrue, reason: 'Live arrival timestamp overrides stale hardware clock');
+    });
+
+    test('Device within startup grace window reports isOnline=true for CONNECTED_ONLINE state', () {
+      IotDevice.resetStartupGrace();
+      final staleDate = DateTime.now().subtract(const Duration(hours: 3));
+      final dev = IotDevice(
+        id: 'dev_grace_probe',
+        name: 'Grace Window Probe',
+        lastSeen: staleDate,
+        systemState: 'CONNECTED_ONLINE',
+      );
+
+      expect(IotDevice.isWithinStartupGrace, isTrue);
+      expect(dev.isOnline, isTrue, reason: 'Startup grace period prevents flash-offline on app startup');
+    });
+
+    test('Device with systemState=OFFLINE is immediately recognized as offline regardless of signal', () {
+      final dev = IotDevice(
+        id: 'dev_explicit_off',
+        name: 'Shut Down Probe',
+        lastSeen: DateTime.now(),
+        systemState: 'OFFLINE',
+      );
+
+      expect(dev.isOnline, isFalse);
+    });
+
+    test('fromMap self-heals desynchronized hardware timestamp using live signal', () {
+      IotDevice.recordLiveSignal('dev_from_map_heal');
+      final map = {
+        'id': 'dev_from_map_heal',
+        'name': 'Healing Sensor',
+        'lastSeen': '2026-11-21T00:00:00Z', // 1 day in the past
+        'systemState': 'CONNECTED_ONLINE',
+      };
+
+      final restored = IotDevice.fromMap(map);
+      expect(restored.isOnline, isTrue);
+      expect(DateTime.now().difference(restored.lastSeen).inSeconds < 5, isTrue);
+    });
+
+    test('Smart hydrate target enforces minimum 70% moisture', () {
+      final dev = IotDevice(
+        id: 'dev_hydrate_test',
+        name: 'Hydrate Test Probe',
+        isIndoor: true,
+      );
+
+      final target = dev.calculateDynamicTargetMoisture(null);
+      expect(target, greaterThanOrEqualTo(70), reason: 'Smart hydrate must reach minimum 70%');
+      expect(dev.highMoistureThreshold, equals(70));
+    });
+  });
 }

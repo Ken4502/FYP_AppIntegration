@@ -14,6 +14,7 @@ import 'package:urbangreen/services/platform/web_hardware_bridge.dart';
 import 'package:urbangreen/services/plant_service.dart';
 import 'package:urbangreen/services/ntfy_notification_service.dart';
 import 'package:urbangreen/services/iot_presence_watchdog_service.dart';
+import 'package:urbangreen/services/plant_reminder_notification_service.dart';
 import 'package:urbangreen/theme.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -35,6 +36,8 @@ void main() async {
   unawaited(NtfyNotificationService().start());
   // Start active IoT presence and heartbeat watchdog
   IotPresenceWatchdogService().init();
+  // Start watering reminder notification service for non-IoT plants
+  PlantReminderNotificationService().init();
 
   // Custom user-friendly error widget builder across the app
   ErrorWidget.builder = (FlutterErrorDetails details) {

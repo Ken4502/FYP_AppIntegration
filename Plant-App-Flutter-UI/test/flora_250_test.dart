@@ -76,21 +76,23 @@ void main() {
     test('PlantSpeciesProfile.resolveForSpecies resolves accurately across classes including Pandan', () {
       final pandanProfile = PlantSpeciesProfile.resolveForSpecies('Pandan (Pandanus amaryllifolius)');
       expect(pandanProfile.speciesName, contains('Pandan'));
-      expect(pandanProfile.lowMoistureThreshold, equals(32));
-      expect(pandanProfile.highMoistureThreshold, equals(60));
+      expect(pandanProfile.lowMoistureThreshold, equals(25));
+      expect(pandanProfile.highMoistureThreshold, equals(79));
+      expect(pandanProfile.criticalMinMoisture, equals(10));
+      expect(pandanProfile.overwaterMaxMoisture, equals(80));
 
       final tomatoProfile = PlantSpeciesProfile.resolveForSpecies('Tomato (Solanum lycopersicum)');
       expect(tomatoProfile.speciesName, contains('Tomato'));
-      expect(tomatoProfile.lowMoistureThreshold, equals(32));
-      expect(tomatoProfile.highMoistureThreshold, equals(58));
+      expect(tomatoProfile.lowMoistureThreshold, equals(25));
+      expect(tomatoProfile.highMoistureThreshold, equals(79));
 
       final aloeProfile = PlantSpeciesProfile.resolveForSpecies('Aloe Vera');
-      expect(aloeProfile.lowMoistureThreshold, equals(15));
-      expect(aloeProfile.highMoistureThreshold, equals(35));
+      expect(aloeProfile.lowMoistureThreshold, equals(25));
+      expect(aloeProfile.highMoistureThreshold, equals(79));
 
       final fernProfile = PlantSpeciesProfile.resolveForSpecies('Boston Fern (Nephrolepis exaltata)');
-      expect(fernProfile.lowMoistureThreshold, equals(40));
-      expect(fernProfile.highMoistureThreshold, equals(68));
+      expect(fernProfile.lowMoistureThreshold, equals(25));
+      expect(fernProfile.highMoistureThreshold, equals(79));
     });
 
     test('findByNameOrSpecies performs robust case-insensitive lookups', () {
@@ -99,6 +101,54 @@ void main() {
       expect(Flora250Data.findByNameOrSpecies('Ocimum basilicum'), isNotNull);
       expect(Flora250Data.findByNameOrSpecies('Sweet Basil'), isNotNull);
       expect(Flora250Data.findByNameOrSpecies('Unknown Alien Plant XYZ'), isNull);
+    });
+
+    test('Uniform moisture spectrum (0-9% wilting, 10-24% thirsty, 25-79% optimal, 80-100% overwater) applies to all species', () {
+      // 1. Chinese evergreen (Aglaonema)
+      final evergreenProfile = PlantSpeciesProfile.resolveForSpecies('Chinese evergreen (Aglaonema)');
+      expect(evergreenProfile.criticalMinMoisture, equals(10));
+      expect(evergreenProfile.lowMoistureThreshold, equals(25));
+      expect(evergreenProfile.optimalMinMoisture, equals(25));
+      expect(evergreenProfile.highMoistureThreshold, equals(79));
+      expect(evergreenProfile.optimalMaxMoisture, equals(79));
+      expect(evergreenProfile.overwaterMaxMoisture, equals(80));
+
+      // 2. All profiles adhere to uniform spectrum
+      for (final profile in PlantSpeciesProfile.profiles.values) {
+        expect(profile.criticalMinMoisture, equals(10));
+        expect(profile.optimalMinMoisture, equals(25));
+        expect(profile.optimalMaxMoisture, equals(79));
+        expect(profile.overwaterMaxMoisture, equals(80));
+      }
+
+      // 3. Verify all 250 species in encyclopedia resolve to uniform spectrum
+      for (final species in Flora250Data.speciesList) {
+        final profile = species.toProfile();
+        expect(profile.criticalMinMoisture, equals(10));
+        expect(profile.optimalMinMoisture, equals(25));
+        expect(profile.optimalMaxMoisture, equals(79));
+        expect(profile.overwaterMaxMoisture, equals(80));
+      }
+    });
+
+    test('Indoor-only classification correctly identifies rain-sensitive plants and disables outdoor', () {
+      // Succulents & Cacti
+      expect(PlantSpeciesProfile.resolveForSpecies('Desert Cactus').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('Aloe Vera').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('Snake Plant (Sansevieria)').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('ZZ Plant (Zamioculcas)').isIndoorOnly, isTrue);
+
+      // Delicate houseplants & tropicals prone to rain rot
+      expect(PlantSpeciesProfile.resolveForSpecies('Chinese evergreen (Aglaonema)').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('Peace Lily (Spathiphyllum)').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('African Violet').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('Calathea').isIndoorOnly, isTrue);
+      expect(PlantSpeciesProfile.resolveForSpecies('Fiddle Leaf Fig').isIndoorOnly, isTrue);
+
+      // Outdoor-tolerant herbs, vegetables, and trees
+      expect(PlantSpeciesProfile.resolveForSpecies('Pandan (Pandanus amaryllifolius)').isIndoorOnly, isFalse);
+      expect(PlantSpeciesProfile.resolveForSpecies('Sweet Basil').isIndoorOnly, isFalse);
+      expect(PlantSpeciesProfile.resolveForSpecies('Tomato').isIndoorOnly, isFalse);
     });
   });
 }

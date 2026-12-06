@@ -12,6 +12,9 @@ class OrderModel {
   final String paymentMethod;
   final String status;
   final DateTime? createdAt;
+  final String? trackingNumber;
+  final String? deliveryNotes;
+  final DateTime? lastUpdated;
 
   OrderModel({
     required this.id,
@@ -24,6 +27,9 @@ class OrderModel {
     required this.paymentMethod,
     this.status = 'Pending',
     this.createdAt,
+    this.trackingNumber,
+    this.deliveryNotes,
+    this.lastUpdated,
   });
 
   int get totalItemCount => items.fold(0, (acc, item) => acc + item.quantity);
@@ -51,6 +57,9 @@ class OrderModel {
       'paymentMethod': paymentMethod,
       'status': status,
       'createdAt': createdAt?.toIso8601String(),
+      'trackingNumber': trackingNumber,
+      'deliveryNotes': deliveryNotes,
+      'lastUpdated': lastUpdated?.toIso8601String(),
     };
   }
 
@@ -66,6 +75,9 @@ class OrderModel {
       'paymentMethod': paymentMethod,
       'status': status,
       'createdAt': createdAt != null ? Timestamp.fromDate(createdAt!) : FieldValue.serverTimestamp(),
+      if (trackingNumber != null) 'trackingNumber': trackingNumber,
+      if (deliveryNotes != null) 'deliveryNotes': deliveryNotes,
+      if (lastUpdated != null) 'lastUpdated': Timestamp.fromDate(lastUpdated!),
     };
   }
 
@@ -82,6 +94,13 @@ class OrderModel {
       created = DateTime.tryParse(data['createdAt'] as String);
     }
 
+    DateTime? updated;
+    if (data['lastUpdated'] is Timestamp) {
+      updated = (data['lastUpdated'] as Timestamp).toDate();
+    } else if (data['lastUpdated'] is String) {
+      updated = DateTime.tryParse(data['lastUpdated'] as String);
+    }
+
     return OrderModel(
       id: (data['id'] ?? '').toString(),
       userId: (data['userId'] ?? '').toString(),
@@ -93,6 +112,9 @@ class OrderModel {
       paymentMethod: (data['paymentMethod'] ?? 'Cash on Delivery').toString(),
       status: (data['status'] ?? 'Processing').toString(),
       createdAt: created,
+      trackingNumber: data['trackingNumber']?.toString(),
+      deliveryNotes: data['deliveryNotes']?.toString(),
+      lastUpdated: updated,
     );
   }
 

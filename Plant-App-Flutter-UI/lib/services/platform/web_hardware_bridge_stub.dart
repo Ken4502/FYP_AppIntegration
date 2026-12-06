@@ -67,6 +67,7 @@ class WebHardwareBridge {
     required String body,
     String? deviceId,
     String? plantId,
+    String? action,
   }) async {
     try {
       await _platformChannel.invokeMethod('showDrySoilNotification', {
@@ -74,6 +75,7 @@ class WebHardwareBridge {
         'body': body,
         'deviceId': deviceId ?? '',
         'plantId': plantId ?? '',
+        'action': action ?? 'low_moisture_decision',
       });
     } catch (e) {
       debugPrint('Native notification note: $e');

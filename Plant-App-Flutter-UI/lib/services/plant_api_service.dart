@@ -518,14 +518,14 @@ class PlantApiService {
         },
         'rust': {
           'id': 'rust',
-          'title': 'Rust Fungal Infection',
+          'title': 'Dark Spots & Necrosis',
           'severity_rank': 3,
           'severity_rank_label': 'Rank 3 • Moderate Severity',
           'severity_level': 'Optimal',
           'is_detected': false,
-          'status_label': 'Clear • No Rust Pustules',
+          'status_label': 'Clear • No Necrotic Lesions',
           'confidence': 98.2,
-          'summary': 'No orange, cinnamon, or brown Pucciniales spore pustules, uredinia clusters, or localized rust chlorosis detected.',
+          'summary': 'No necrotic foliar lesions, dark spots, blights, scabs, or fungal rust pustules detected.',
           'symptoms': [
             'Clean foliar undersides with smooth texture and uniform pigmentation.',
           ],
@@ -541,16 +541,16 @@ class PlantApiService {
           'prevention': [
             'Avoid overhead spraying; ensure continuous gentle room airflow.',
           ],
-          'badges': ['Pustule-Free', 'Zero Spores'],
+          'badges': ['Spot-Free', 'Healthy Tissue'],
         },
         'watering': {
           'id': 'watering',
-          'title': 'Under / Overwatering Balance',
+          'title': 'Dehydration / Water Stress',
           'severity_rank': 4,
           'severity_rank_label': 'Rank 4 • Physiological / Manageable',
           'severity_level': 'Optimal',
           'is_detected': false,
-          'status_label': 'Optimal • Balanced Soil Hydration',
+          'status_label': 'Optimal • Balanced Hydration',
           'confidence': 94.0,
           'summary': 'Foliage demonstrates ideal cellular turgidity and water balance within target 35%-60% moisture range. No symptoms of drought wilting or waterlogged edema.',
           'symptoms': [
@@ -596,7 +596,7 @@ class PlantApiService {
       'ruled_out_conditions': [
         {
           'condition_name': 'Fungal Rust Infection (Pucciniales)',
-          'category': 'Rust Fungal Infection',
+          'category': 'Dark Spots & Necrosis',
           'reason_ruled_out':
               'Microscopic texture and lesion distribution show no raised powdery orange pustules or urediniospores; lesions are water-soaked with translucent borders rather than rust dust.',
           'evidence_examined': [
@@ -735,7 +735,7 @@ class PlantApiService {
         },
         {
           'class': 'dark_spots_necrosis',
-          'display_label': 'Dark Spots / Necrosis',
+          'display_label': 'Dark Spots & Necrosis',
           'confidence': 0.85,
           'confidence_tier': 'high',
           'source': 'yolo',

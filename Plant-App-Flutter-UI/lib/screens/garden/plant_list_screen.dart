@@ -166,12 +166,6 @@ class _PlantListScreenState extends State<PlantListScreen> {
                         label: '$monitoredCount Monitored',
                         color: monitoredCount > 0 ? (isDark ? const Color(0xFF66BB6A) : Colors.green.shade800) : (isDark ? const Color(0xFF90CAF9) : Colors.blue.shade700),
                       ),
-                      const SizedBox(width: 8),
-                      _buildMetricChip(
-                        icon: Icons.health_and_safety,
-                        label: '98% Health',
-                        color: isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32),
-                      ),
                     ],
                   ),
                 ],

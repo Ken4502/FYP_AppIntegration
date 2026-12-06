@@ -35,7 +35,7 @@ class MainActivity: FlutterActivity() {
 
     private fun handleNotificationIntent(intent: Intent?) {
         val action = intent?.getStringExtra("notification_action")
-        if (action == "low_moisture_decision") {
+        if (!action.isNullOrEmpty()) {
             val deviceId = intent.getStringExtra("deviceId") ?: ""
             val plantId = intent.getStringExtra("plantId") ?: ""
             val payload = mapOf("action" to action, "deviceId" to deviceId, "plantId" to plantId)
@@ -52,7 +52,7 @@ class MainActivity: FlutterActivity() {
         }
     }
 
-    private fun showHeadsUpNotification(title: String, body: String, deviceId: String = "", plantId: String = "") {
+    private fun showHeadsUpNotification(title: String, body: String, deviceId: String = "", plantId: String = "", action: String = "low_moisture_decision") {
         val channelId = "urban_green_alerts"
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -72,7 +72,7 @@ class MainActivity: FlutterActivity() {
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("notification_action", "low_moisture_decision")
+            putExtra("notification_action", action)
             putExtra("deviceId", deviceId)
             putExtra("plantId", plantId)
         }
@@ -111,6 +111,7 @@ class MainActivity: FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        handleNotificationIntent(intent)
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 // --- Notifications ---
@@ -141,7 +142,8 @@ class MainActivity: FlutterActivity() {
                     val body = call.argument<String>("body") ?: "ESP32 Notification Alert received."
                     val deviceId = call.argument<String>("deviceId") ?: ""
                     val plantId = call.argument<String>("plantId") ?: ""
-                    showHeadsUpNotification(title, body, deviceId, plantId)
+                    val action = call.argument<String>("action") ?: "low_moisture_decision"
+                    showHeadsUpNotification(title, body, deviceId, plantId, action)
                     result.success(true)
                 }
 

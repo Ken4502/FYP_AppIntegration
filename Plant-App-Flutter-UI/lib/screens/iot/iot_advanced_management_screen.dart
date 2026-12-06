@@ -113,13 +113,16 @@ class _IotAdvancedManagementScreenState extends State<IotAdvancedManagementScree
   Future<void> _tickTelemetry() async {
     if (!mounted) return;
 
-    // 1. Fetch real hardware sensor data directly from the ESP32
-    final res = await WebHardwareBridge.sendHttpRequest(
-      'http://${_service.targetDeviceIp}/api/data',
-      timeout: const Duration(seconds: 2),
-    );
+    // 1. Fetch real hardware sensor data directly from the ESP32 (if on same local Wi-Fi / SoftAP)
+    Map<String, dynamic>? res;
+    try {
+      res = await WebHardwareBridge.sendHttpRequest(
+        'http://${_service.targetDeviceIp}/api/data',
+        timeout: const Duration(seconds: 1),
+      );
+    } catch (_) {}
 
-    if (res['success'] == true && res['data'] is Map) {
+    if (res != null && res['success'] == true && res['data'] is Map) {
       final data = res['data'] as Map;
       _service.isRealHardwareConnected = true;
       if (mounted) {
@@ -139,6 +142,21 @@ class _IotAdvancedManagementScreenState extends State<IotAdvancedManagementScree
           moisturePercent: _currentMoisture,
           isPumpRunning: _isPumpActive,
         );
+      }
+      return;
+    }
+
+    // 2. Cloud Fallback: If on mobile data / cellular, fetch live telemetry from Cloud Firestore!
+    final dev = await IotFirestoreService().getDevice(_config.deviceId);
+    if (dev != null) {
+      if (mounted) {
+        setState(() {
+          _service.isRealHardwareConnected = dev.isOnline;
+          _currentMoisture = dev.moisturePercentInt.toDouble();
+          _isPumpActive = dev.isPumpRunning;
+          if (dev.rawAdc != null) _rawAdc = dev.rawAdc!;
+          _hardwareSystemMode = dev.mode;
+        });
       }
       return;
     } else {
@@ -174,24 +192,47 @@ class _IotAdvancedManagementScreenState extends State<IotAdvancedManagementScree
 
   /// Toggle between strictly decoupled AUTO and MANUAL mode on ESP32
   Future<void> _toggleHardwareMode() async {
-    final res = await WebHardwareBridge.sendHttpRequest(
-      'http://${_service.targetDeviceIp}/api/mode?toggle=1',
-      timeout: const Duration(seconds: 3),
-    );
-    if (res['success'] == true && res['data'] is Map) {
-      final data = res['data'] as Map;
+    final nextMode = _hardwareSystemMode == 'AUTO' ? 'MANUAL' : 'AUTO';
+    final isAuto = nextMode == 'AUTO';
+
+    // 1. Try local HTTP if available
+    try {
+      final res = await WebHardwareBridge.sendHttpRequest(
+        'http://${_service.targetDeviceIp}/api/mode?toggle=1',
+        timeout: const Duration(seconds: 1),
+      );
+      if (res['success'] == true && res['data'] is Map) {
+        final data = res['data'] as Map;
+        setState(() {
+          _hardwareSystemMode = (data['mode'] as String?) ?? nextMode;
+          _lastHardwareMsg = (data['msg'] as String?) ?? '';
+        });
+        _showFeedback(OperationFeedback.success(
+          'System Mode Changed',
+          'ESP32 switched to $_hardwareSystemMode mode.',
+        ));
+        return;
+      }
+    } catch (_) {}
+
+    // 2. Fallback to Cloud Firestore (seamlessly works on mobile data)
+    try {
+      await IotFirestoreService().setWateringMode(
+        _config.deviceId,
+        autoWaterEnabled: isAuto,
+      );
       setState(() {
-        _hardwareSystemMode = (data['mode'] as String?) ?? 'AUTO';
-        _lastHardwareMsg = (data['msg'] as String?) ?? '';
+        _hardwareSystemMode = nextMode;
+        _lastHardwareMsg = 'Mode updated via Cloud Firestore';
       });
       _showFeedback(OperationFeedback.success(
-        'System Mode Changed',
-        'ESP32 switched to $_hardwareSystemMode mode.',
+        'System Mode Changed (Cloud)',
+        'Switched to $nextMode mode via Cloud Firestore.',
       ));
-    } else {
+    } catch (e) {
       _showFeedback(OperationFeedback.fail(
         'Mode Toggle Failed',
-        'ESP32 unreachable at ${_service.targetDeviceIp}: ${res['error']}',
+        'Could not update mode: $e',
       ));
     }
   }
@@ -944,30 +985,10 @@ class _IotAdvancedManagementScreenState extends State<IotAdvancedManagementScree
     final res = await _service.pulseWater(_config.deviceId);
 
     if (mounted) {
-      // Re-read actual data from ESP32
-      final pingRes = await WebHardwareBridge.sendHttpRequest(
-        'http://${_service.targetDeviceIp}/api/data',
-        timeout: const Duration(seconds: 2),
-      );
-
-      setState(() {
-        _isPumpActive = false;
-        if (pingRes['success'] == true && pingRes['data'] is Map) {
-          _currentMoisture = ((pingRes['data']['moisture'] as num?) ?? _currentMoisture).toDouble();
-          _rawAdc = (pingRes['data']['raw'] as int?) ?? _rawAdc;
-          _hardwareSystemMode = (pingRes['data']['mode'] as String?) ?? _hardwareSystemMode;
-        }
-      });
-
-      if (_config.connectionMode == ConnectionMode.wifiCloud) {
-        _service.pushTelemetryLogToFirebase(
-          deviceId: _config.deviceId,
-          moisturePercent: _currentMoisture,
-          isPumpRunning: false,
-        );
-      }
-
+      setState(() => _isPumpActive = false);
       _showFeedback(res);
+      // Re-read actual data via local HTTP or Cloud Firestore fallback
+      _tickTelemetry();
     }
   }
 

@@ -30,6 +30,151 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
     return widget.diagnosis.species.name.replaceAll('_', ' ');
   }
 
+  String _formatConditionName(PlantDiagnosisResponse diag) {
+    if (diag.needsUserSoilCheck) {
+      return "Dehydration / Water Stress";
+    }
+    final raw = diag.diagnosis.conditionName;
+    if (raw.toLowerCase().contains('abiotic_dehydration') ||
+        raw.toLowerCase().contains('underwatering')) {
+      return "Dehydration / Water Stress";
+    }
+    if (raw.toLowerCase() == 'dark_spots_necrosis') {
+      return "Dark Spots & Necrosis";
+    }
+    if (raw.toLowerCase() == 'white_powdery_residue') {
+      return "Powdery Mildew";
+    }
+    if (raw.toLowerCase() == 'yellowing_chlorosis') {
+      return "Yellowing / Chlorosis";
+    }
+    return raw.replaceAll('_', ' ');
+  }
+
+  Widget _buildSoilCheckAdvisoryCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final amberBorder = Colors.amber.shade700;
+    final amberBg = Colors.amber.withValues(alpha: isDark ? 0.15 : 0.08);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: amberBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: amberBorder.withValues(alpha: 0.4), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: amberBorder.withValues(alpha: 0.18),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.water_drop_outlined, color: amberBorder, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  "Check Soil Before Watering",
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.amber.shade300 : Colors.amber.shade900,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: amberBorder.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  "Action Required",
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: amberBorder,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            "Wilting and crispy edges look identical for dry soil and root rot. Check 2 inches down:",
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              height: 1.35,
+              color: isDark ? Colors.white70 : Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.black.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("• ", style: TextStyle(fontWeight: FontWeight.bold, color: amberBorder)),
+                    Expanded(
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black87),
+                          children: const [
+                            TextSpan(text: "Dry soil: ", style: TextStyle(fontWeight: FontWeight.bold)),
+                            TextSpan(text: "Soak thoroughly."),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("• ", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue.shade700)),
+                    Expanded(
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black87),
+                          children: const [
+                            TextSpan(text: "Damp or soggy soil: ", style: TextStyle(fontWeight: FontWeight.bold)),
+                            TextSpan(text: "Do NOT water—let roots dry out and check drainage."),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
 
 
 
@@ -168,14 +313,18 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
 
   void _showAddToGardenSheet(BuildContext context) {
     final speciesName = _getActiveSpeciesName();
-    final conditionName = widget.diagnosis.diagnosis.conditionName.replaceAll('_', ' ');
+    final conditionName = _formatConditionName(widget.diagnosis);
     final isHealthy = widget.diagnosis.diagnosis.isHealthy;
     final nameController = TextEditingController(text: 'My $speciesName');
-    final notesController = TextEditingController(
-      text: widget.diagnosis.careGuide.summary.isNotEmpty
-          ? widget.diagnosis.careGuide.summary
-          : 'Identified via AI diagnosis: $conditionName.',
-    );
+    final String initialSummary;
+    if (widget.diagnosis.dynamicSummary != null && widget.diagnosis.dynamicSummary!.isNotEmpty) {
+      initialSummary = widget.diagnosis.dynamicSummary!;
+    } else if (widget.diagnosis.careGuide.summary.isNotEmpty) {
+      initialSummary = widget.diagnosis.careGuide.summary;
+    } else {
+      initialSummary = 'Identified via AI diagnosis: $conditionName.';
+    }
+    final notesController = TextEditingController(text: initialSummary);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
@@ -357,7 +506,7 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
     final image = widget.image;
     final isHealthy = diagnosis.diagnosis.isHealthy;
     final speciesName = _getActiveSpeciesName();
-    final conditionName = diagnosis.diagnosis.conditionName.replaceAll('_', ' ');
+    final conditionName = _formatConditionName(diagnosis);
 
     final healthColor = isHealthy ? const Color(0xFF2E7D32) : const Color(0xFFD32F2F);
     final healthBgColor = isHealthy
@@ -696,6 +845,13 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
 
             const SizedBox(height: 14),
 
+            // Soil Moisture Check Required Advisory Card (when needsUserSoilCheck == true)
+            if (diagnosis.needsUserSoilCheck)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: kDefaultPadding),
+                child: _buildSoilCheckAdvisoryCard(context),
+              ),
+
             // Two-Shot Inspection Summary Banner (if macro photo was provided)
             if (widget.macroImage != null)
               Padding(
@@ -770,7 +926,8 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
             const SizedBox(height: 16),
 
             // Summary Care Card
-            if (diagnosis.careGuide.summary.isNotEmpty)
+            if ((diagnosis.dynamicSummary != null && diagnosis.dynamicSummary!.isNotEmpty) ||
+                diagnosis.careGuide.summary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: kDefaultPadding),
                 child: Container(
@@ -803,7 +960,9 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        diagnosis.careGuide.summary,
+                        (diagnosis.dynamicSummary != null && diagnosis.dynamicSummary!.isNotEmpty)
+                            ? diagnosis.dynamicSummary!
+                            : diagnosis.careGuide.summary,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: Colors.black87,
                           height: 1.4,
@@ -943,7 +1102,7 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
               Icon(Icons.health_and_safety_rounded, size: 18, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
               Text(
-                "4-Category Pathology Overview",
+                "Diagnostic Overview",
                 style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
               ),
               const Spacer(),
@@ -961,8 +1120,8 @@ class _PlantCaptureResultScreenState extends State<PlantCaptureResultScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          // 4 summary chips in order of severity
-          ...multiCategory.orderedBySeverity.map((item) {
+          // Summary chips in order of severity (active v1 capabilities)
+          ...multiCategory.activeV1Categories.map((item) {
             final color = item.severityColor;
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),

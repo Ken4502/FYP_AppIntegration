@@ -16,9 +16,13 @@ import 'package:urbangreen/screens/debug/app_log_monitor_screen.dart';
 import 'package:urbangreen/screens/garden/plant_list_screen.dart';
 import 'package:urbangreen/screens/iot/iot_management_screen.dart';
 import 'package:urbangreen/screens/reports/reports_screen.dart';
+import 'package:urbangreen/screens/support/support_tickets_list_screen.dart';
+import 'package:urbangreen/models/support_ticket_model.dart';
+import 'package:urbangreen/services/support_ticket_service.dart';
 import 'package:urbangreen/services/achievement_service.dart';
 import 'package:urbangreen/services/auth_service.dart';
 import 'package:urbangreen/services/user_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -160,7 +164,7 @@ class _AccountScreenState extends State<AccountScreen> {
                           },
                         ),
                       ),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Enter password to confirm' : null,
+                      validator: FormValidators.validatePassword,
                     ),
                   ],
                 ),
@@ -430,6 +434,42 @@ class _AccountScreenState extends State<AccountScreen> {
                               },
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      // Customer Support Group
+                      _buildSectionHeader('Support & Assistance'),
+                      const SizedBox(height: 8),
+                      Card(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        child: StreamBuilder<List<SupportTicket>>(
+                          stream: SupportTicketService().streamUserTickets(),
+                          builder: (context, ticketSnap) {
+                            final tickets = ticketSnap.data ?? [];
+                            final unreadCount = tickets.where((t) => t.hasUnreadForUser).length;
+                            final activeCount = tickets.where((t) => !t.isResolved).length;
+                            final String subText = unreadCount > 0
+                                ? '$unreadCount new admin reply! Tap to view tickets & FAQs'
+                                : (activeCount > 0
+                                    ? '$activeCount active support ticket(s) • FAQs & live chat'
+                                    : 'FAQs, submit a ticket & view support conversations');
+
+                            return _buildOptionTile(
+                              icon: Icons.support_agent_rounded,
+                              color: kPrimaryColor,
+                              title: 'Customer Support Center',
+                              subtitle: subText,
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const SupportTicketsListScreen(),
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -751,6 +791,21 @@ class _AccountScreenState extends State<AccountScreen> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(builder: (context) => const IotManagementScreen()),
+                            );
+                          },
+                        ),
+                        const Divider(height: 1, indent: 56),
+                        _buildOptionTile(
+                          icon: Icons.support_agent_rounded,
+                          color: kPrimaryColor,
+                          title: 'Customer Support Center',
+                          subtitle: 'Browse FAQs, submit a ticket & view support center',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const SupportTicketsListScreen(),
+                              ),
                             );
                           },
                         ),

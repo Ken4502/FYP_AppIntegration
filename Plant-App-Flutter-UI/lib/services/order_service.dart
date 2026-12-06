@@ -222,6 +222,50 @@ class OrderService {
     return null;
   }
 
+  /// Real-time stream of a single order directly from Firebase Cloud Firestore
+  Stream<OrderModel?> getOrderStream(String orderId, {String? userId}) {
+    final fs = _firestore;
+    if (fs == null || orderId.isEmpty) {
+      return Stream.value(null);
+    }
+
+    final effectiveUid = userId ?? FirebaseAuth.instance.currentUser?.uid;
+
+    if (effectiveUid != null && effectiveUid.isNotEmpty) {
+      return fs
+          .collection('users')
+          .doc(effectiveUid)
+          .collection('orders')
+          .doc(orderId)
+          .snapshots()
+          .map((doc) {
+            if (doc.exists) {
+              return OrderModel.fromDocument(doc);
+            }
+            return null;
+          })
+          .handleError((error) {
+            debugPrint('Order stream error on user subcollection: $error');
+            return null;
+          });
+    }
+
+    return fs
+        .collection('orders')
+        .doc(orderId)
+        .snapshots()
+        .map((doc) {
+          if (doc.exists) {
+            return OrderModel.fromDocument(doc);
+          }
+          return null;
+        })
+        .handleError((error) {
+          debugPrint('Order stream error on global collection: $error');
+          return null;
+        });
+  }
+
   /// Cancel an order directly in Firebase Cloud Firestore
   Future<void> cancelOrder(String orderId, String userId) async {
     if (userId.isEmpty) {

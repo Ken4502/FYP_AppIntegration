@@ -9,6 +9,7 @@ import 'package:urbangreen/screens/shop/plant_ecommerce_screen.dart';
 import 'package:urbangreen/screens/account/account_screen.dart';
 import 'package:urbangreen/services/ntfy_notification_service.dart';
 import 'package:urbangreen/services/low_moisture_decision_service.dart';
+import 'package:urbangreen/services/plant_reminder_notification_service.dart';
 import 'package:urbangreen/services/plant_api_service.dart';
 
 class MainScreen extends StatefulWidget {
@@ -32,6 +33,10 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     _initGlobalNotificationListener();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      LowMoistureDecisionService().checkPendingNotification();
+      PlantReminderNotificationService().checkReminders();
+    });
   }
 
   void _initGlobalNotificationListener() async {

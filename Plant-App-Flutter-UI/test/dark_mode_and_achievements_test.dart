@@ -145,6 +145,38 @@ void main() {
       final patron = achievements.firstWhere((a) => a.id == 'marketplace_patron');
       expect(patron.isUnlocked, isTrue);
     });
+
+    test('Unlocked milestones can NEVER be locked back even if counts drop to zero', () {
+      final service = AchievementService();
+      // Unlock first_sprout, green_thumb, and cyber_botanist
+      final initialPlants = [
+        Plant(id: 'p1', name: 'Plant 1', species: 'Pothos', imageUrl: 'assets/images/image_1.png', iotDeviceId: 'dev_1'),
+        Plant(id: 'p2', name: 'Plant 2', species: 'Monstera', imageUrl: 'assets/images/image_2.png'),
+        Plant(id: 'p3', name: 'Plant 3', species: 'Snake Plant', imageUrl: 'assets/images/image_3.png'),
+      ];
+
+      final unlockedRound = service.getAchievements(customPlants: initialPlants, customWateringCount: 10);
+      expect(unlockedRound.firstWhere((a) => a.id == 'first_sprout').isUnlocked, isTrue);
+      expect(unlockedRound.firstWhere((a) => a.id == 'green_thumb').isUnlocked, isTrue);
+      expect(unlockedRound.firstWhere((a) => a.id == 'cyber_botanist').isUnlocked, isTrue);
+      expect(unlockedRound.firstWhere((a) => a.id == 'hydration_hero').isUnlocked, isTrue);
+
+      // Now simulate deleting all plants and zero watering logs
+      final emptyRound = service.getAchievements(customPlants: [], customWateringCount: 0);
+
+      // All previously unlocked achievements MUST strictly remain unlocked
+      final sproutAfter = emptyRound.firstWhere((a) => a.id == 'first_sprout');
+      final thumbAfter = emptyRound.firstWhere((a) => a.id == 'green_thumb');
+      final cyberAfter = emptyRound.firstWhere((a) => a.id == 'cyber_botanist');
+      final heroAfter = emptyRound.firstWhere((a) => a.id == 'hydration_hero');
+
+      expect(sproutAfter.isUnlocked, isTrue);
+      expect(thumbAfter.isUnlocked, isTrue);
+      expect(thumbAfter.currentProgress, equals(thumbAfter.maxProgress));
+      expect(cyberAfter.isUnlocked, isTrue);
+      expect(heroAfter.isUnlocked, isTrue);
+      expect(heroAfter.currentProgress, equals(heroAfter.maxProgress));
+    });
   });
 
   group('Dark Mode & Achievements Widget Tests', () {

@@ -388,6 +388,23 @@ class IotHybridConnectivityService {
             deviceName: registeredDeviceName,
             metadata: {'moistureStart': moisture, 'mode': mode},
           );
+
+          // Automatic mode: push "starting pumping" notification
+          final matches = _connectedIotDevices.where((d) => d.id == registeredDeviceId);
+          final dev = matches.isNotEmpty ? matches.first : null;
+          final isAuto = mode == 'AUTO' || (dev != null && dev.autoWaterEnabled);
+          if (isAuto) {
+            final plantService = PlantService();
+            final plantMatches = plantService.myPlants.where((p) => p.iotDeviceId == registeredDeviceId);
+            final plantName = plantMatches.isNotEmpty ? plantMatches.first.name : registeredDeviceName;
+            WebHardwareBridge.showNativeNotification(
+              title: '🌱 Auto-Watering Started: $plantName',
+              body: 'Low soil moisture detected ($moisture%). Smart pump has started irrigating.',
+              deviceId: registeredDeviceId,
+              plantId: plantMatches.isNotEmpty ? plantMatches.first.id : '',
+              action: 'auto_water_started',
+            );
+          }
         } else {
           int durationSec = 0;
           if (_pumpActiveStartTime != null) {
@@ -409,6 +426,24 @@ class IotHybridConnectivityService {
             durationSeconds: durationSec > 0 ? durationSec : null,
             metadata: {'moistureStart': startM, 'moistureEnd': moisture, 'durationSeconds': durationSec},
           );
+
+          // Automatic mode: push "watering completed" notification
+          final matches = _connectedIotDevices.where((d) => d.id == registeredDeviceId);
+          final dev = matches.isNotEmpty ? matches.first : null;
+          final isAuto = mode == 'AUTO' || (dev != null && dev.autoWaterEnabled);
+          if (isAuto) {
+            final plantService = PlantService();
+            final plantMatches = plantService.myPlants.where((p) => p.iotDeviceId == registeredDeviceId);
+            final plantName = plantMatches.isNotEmpty ? plantMatches.first.name : registeredDeviceName;
+            WebHardwareBridge.showNativeNotification(
+              title: '✅ Auto-Watering Completed: $plantName',
+              body: 'Smart watering cycle finished ($durDetail).$diffStr',
+              deviceId: registeredDeviceId,
+              plantId: plantMatches.isNotEmpty ? plantMatches.first.id : '',
+              action: 'auto_water_completed',
+            );
+          }
+
           _pumpActiveStartTime = null;
           _moistureBeforeWatering = null;
         }
@@ -440,16 +475,14 @@ class IotHybridConnectivityService {
           metadata: {'moisture': moisture, 'raw': rawVal, 'mode': mode},
         );
 
-        if (moisture < 35) {
-          final matches = _connectedIotDevices.where((d) => d.id == registeredDeviceId);
-          if (matches.isNotEmpty) {
-            final dev = matches.first;
-            if (!dev.autoWaterEnabled && moisture < dev.lowMoistureThreshold) {
-              LowMoistureDecisionService().dispatchLowMoistureAlert(
-                device: dev,
-                currentMoisture: moisture,
-              );
-            }
+        final matches = _connectedIotDevices.where((d) => d.id == registeredDeviceId);
+        if (matches.isNotEmpty) {
+          final dev = matches.first;
+          if (!dev.autoWaterEnabled) {
+            LowMoistureDecisionService().dispatchLowMoistureAlert(
+              device: dev,
+              currentMoisture: moisture,
+            );
           }
         }
       }
@@ -1017,12 +1050,10 @@ class IotHybridConnectivityService {
 
     if (device.moistureLevel != null && !device.autoWaterEnabled) {
       final int moisturePct = device.moisturePercentInt;
-      if (moisturePct < device.lowMoistureThreshold) {
-        LowMoistureDecisionService().dispatchLowMoistureAlert(
-          device: device,
-          currentMoisture: moisturePct,
-        );
-      }
+      LowMoistureDecisionService().dispatchLowMoistureAlert(
+        device: device,
+        currentMoisture: moisturePct,
+      );
     }
 
     if (data.containsKey('wifiConnected')) {
@@ -1051,6 +1082,7 @@ class IotHybridConnectivityService {
       }
     }
     device.lastSeen = DateTime.now();
+    IotDevice.recordLiveSignal(device.id);
     _persistConnectedDevicesLocally();
   }
 

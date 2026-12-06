@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 class PlantDiagnosisResponse {
@@ -30,6 +32,9 @@ class PlantDiagnosisResponse {
   final List<SpeciesCandidate> topCandidates;
   final int imageWidth;
   final int imageHeight;
+  final String? dynamicSummary;
+  final Map<String, String> categoryComments;
+  final Map<String, String> categoryVisuals;
 
   PlantDiagnosisResponse({
     required this.status,
@@ -57,6 +62,9 @@ class PlantDiagnosisResponse {
     this.topCandidates = const [],
     this.imageWidth = 0,
     this.imageHeight = 0,
+    this.dynamicSummary,
+    this.categoryComments = const {},
+    this.categoryVisuals = const {},
     MultiCategoryDiagnosis? multiCategory,
     List<RuledOutCondition>? ruledOutConditions,
     List<DiagnosticClarifierQuestion>? clarifierQuestions,
@@ -71,6 +79,8 @@ class PlantDiagnosisResponse {
               coAlerts: coAlerts,
               predictions: predictions,
               abiotic: abiotic,
+              categoryComments: categoryComments,
+              categoryVisuals: categoryVisuals,
             ),
         holeAnalysis = holeAnalysis ??
             synthesizeHoleAnalysis(
@@ -121,6 +131,16 @@ class PlantDiagnosisResponse {
             .toList() ??
         [];
     final abiotic = json['abiotic'] != null ? AbioticInfo.fromJson(json['abiotic'] as Map<String, dynamic>) : null;
+    final detections = (json['detections'] as List<dynamic>?)
+            ?.map((e) => SymptomDetection.fromJson(e as Map<String, dynamic>))
+            .toList() ??
+        [];
+
+    final dynamicSummary = json['dynamic_summary']?.toString();
+    final rawComments = json['category_comments'] as Map<String, dynamic>?;
+    final categoryComments = rawComments?.map((k, v) => MapEntry(k.toString(), v.toString())) ?? <String, String>{};
+    final rawVisuals = json['category_visuals'] as Map<String, dynamic>?;
+    final categoryVisuals = rawVisuals?.map((k, v) => MapEntry(k.toString(), v.toString())) ?? <String, String>{};
 
     final multiCategory = MultiCategoryDiagnosis.fromJson(
       json['multi_category_diagnosis'] as Map<String, dynamic>?,
@@ -132,6 +152,9 @@ class PlantDiagnosisResponse {
       coAlerts: coAlerts,
       predictions: predictions,
       abiotic: abiotic,
+      detections: detections,
+      categoryComments: categoryComments,
+      categoryVisuals: categoryVisuals,
     );
 
     final holeAnalysis = json['hole_analysis'] != null
@@ -167,15 +190,11 @@ class PlantDiagnosisResponse {
           holeAnalysis: holeAnalysis,
         );
 
-    final detections = (json['detections'] as List<dynamic>?)
-            ?.map((e) => SymptomDetection.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [];
     final imageQualityStatus = json['image_quality_status']?.toString() ?? 'PASS';
     final pdiGrade = (json['pdi_grade'] as num?)?.toInt() ?? (pdiRating?.grade ?? 0);
     final overallHealthTier = json['overall_health_tier']?.toString() ?? (diagnosis.isHealthy ? 'Optimal' : diagnosis.severity);
     final affectedAreaPercent = (json['affected_area_percent'] as num?)?.toDouble() ?? (spots.infectedAreaPct);
-    final needsUserSoilCheck = json['needs_user_soil_check'] as bool? ?? false;
+    final needsUserSoilCheck = json['needs_user_soil_check'] == true;
     final rawTopCands = (json['top_candidates'] as List<dynamic>?) ??
         (json['species'] is Map ? (json['species']['top_candidates'] as List<dynamic>?) : null);
     final topCandidates = rawTopCands
@@ -215,6 +234,9 @@ class PlantDiagnosisResponse {
       topCandidates: topCandidates,
       imageWidth: (json['image_width'] as num?)?.toInt() ?? 0,
       imageHeight: (json['image_height'] as num?)?.toInt() ?? 0,
+      dynamicSummary: dynamicSummary,
+      categoryComments: categoryComments,
+      categoryVisuals: categoryVisuals,
     );
   }
 
@@ -385,7 +407,7 @@ class PlantDiagnosisResponse {
         ),
         RuledOutCondition(
           conditionName: 'Foliar Rust Spores (Pucciniales)',
-          category: 'Rust Fungal Infection',
+          category: 'Dark Spots & Necrosis',
           reasonRuledOut:
               'Absence of raised orange, cinnamon, or brown powdery spore uredinia pustules on abaxial (underside) foliar surfaces.',
           evidenceExamined: [
@@ -396,7 +418,7 @@ class PlantDiagnosisResponse {
         ),
         RuledOutCondition(
           conditionName: 'Abiotic Drought & Underwatering Stress',
-          category: 'Under / Overwatering',
+          category: 'Dehydration / Water Stress',
           reasonRuledOut:
               'High cellular turgor pressure confirmed; leaves are firm, erect, and lustrous with zero crispy tip necrosis or margin curling.',
           evidenceExamined: [
@@ -412,7 +434,7 @@ class PlantDiagnosisResponse {
       return [
         RuledOutCondition(
           conditionName: 'Fungal Rust Infection (Pucciniales)',
-          category: 'Rust Fungal Infection',
+          category: 'Dark Spots & Necrosis',
           reasonRuledOut:
               'Microscopic texture and lesion distribution show no raised powdery orange pustules or urediniospores; lesions are water-soaked with translucent borders rather than rust dust.',
           evidenceExamined: [
@@ -504,7 +526,7 @@ class PlantDiagnosisResponse {
         ),
         RuledOutCondition(
           conditionName: 'Fungal Rust Infection (Pucciniales)',
-          category: 'Rust Fungal Infection',
+          category: 'Dark Spots & Necrosis',
           reasonRuledOut:
               'Browning is generalized along outer leaf margins and tips due to vascular moisture deficit, with zero raised powdery spore pustules.',
           evidenceExamined: [
@@ -520,7 +542,7 @@ class PlantDiagnosisResponse {
     return [
       RuledOutCondition(
         conditionName: 'Fungal Rust Pustules (Pucciniales)',
-        category: 'Rust Fungal Infection',
+        category: 'Dark Spots & Necrosis',
         reasonRuledOut:
             'No powdery orange, cinnamon, or rust-colored spore pustules observed on upper or lower leaf surfaces.',
         evidenceExamined: [
@@ -692,9 +714,32 @@ class SymptomDetection {
   });
 
   factory SymptomDetection.fromJson(Map<String, dynamic> json) {
+    final rawClass = json['class']?.toString() ?? '';
+    var label = json['display_label']?.toString() ?? '';
+    if (label.isEmpty) {
+      switch (rawClass) {
+        case 'dark_spots_necrosis':
+          label = 'Dark Spots & Necrosis';
+          break;
+        case 'yellowing_chlorosis':
+          label = 'Yellowing / Chlorosis';
+          break;
+        case 'white_powdery_residue':
+          label = 'Powdery Mildew';
+          break;
+        case 'crispy_brown_edges':
+          label = 'Crispy Brown Edges';
+          break;
+        case 'foliar_wilting_droop':
+          label = 'Foliar Wilting & Droop';
+          break;
+        default:
+          label = rawClass.replaceAll('_', ' ');
+      }
+    }
     return SymptomDetection(
-      class_: json['class']?.toString() ?? '',
-      displayLabel: json['display_label']?.toString() ?? '',
+      class_: rawClass,
+      displayLabel: label,
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.0,
       confidenceTier: json['confidence_tier']?.toString() ?? 'borderline',
       bbox: (json['bbox'] as List<dynamic>?)?.map((e) => (e as num).toInt()).toList() ?? [],
@@ -740,11 +785,15 @@ class SymptomDetection {
   String get categoryId {
     final cls = class_.toLowerCase();
     final lbl = displayLabel.toLowerCase();
-    if (cls.contains('rust') || lbl.contains('rust') || lbl.contains('pucciniales')) {
+    if (cls == 'dark_spots_necrosis' ||
+        cls.contains('rust') ||
+        lbl.contains('rust') ||
+        lbl.contains('pucciniales') ||
+        lbl.contains('dark spot') ||
+        lbl.contains('necrosis')) {
       return 'rust';
     }
-    if (cls == 'white_powdery_residue' ||
-        cls == 'chewed_holes_stippling' ||
+    if (cls == 'chewed_holes_stippling' ||
         lbl.contains('scale') ||
         lbl.contains('mealybug') ||
         lbl.contains('pest') ||
@@ -760,16 +809,17 @@ class SymptomDetection {
       return 'pestInsect';
     }
     if (cls == 'crispy_brown_edges' ||
+        cls == 'foliar_wilting_droop' ||
+        cls == 'yellowing_chlorosis' ||
         lbl.contains('dehydration') ||
         lbl.contains('water') ||
         lbl.contains('underwatering') ||
         lbl.contains('overwatering') ||
         lbl.contains('drought') ||
         lbl.contains('turgor') ||
-        lbl.contains('edema')) {
-      return 'watering';
-    }
-    if (cls == 'yellowing_chlorosis') {
+        lbl.contains('edema') ||
+        lbl.contains('wilting') ||
+        lbl.contains('chlorosis')) {
       return 'watering';
     }
     return 'microorganism';
@@ -1109,8 +1159,8 @@ class AbioticInfo {
 /// Explicitly separates and evaluates:
 /// 1. Microorganism Infestation (Rank 1 - Critical Severity)
 /// 2. Pest / Insect Infestation (Rank 2 - High Urgency)
-/// 3. Rust Fungal Infection (Rank 3 - Moderate Severity)
-/// 4. Under / Overwatering (Rank 4 - Physiological / Manageable)
+/// 3. Dark Spots & Necrosis (Rank 3 - Moderate Severity)
+/// 4. Dehydration / Water Stress (Rank 4 - Physiological / Manageable)
 class MultiCategoryDiagnosis {
   final CategoryDiagnosisItem microorganism; // Rank 1
   final CategoryDiagnosisItem pestInsect;     // Rank 2
@@ -1132,6 +1182,10 @@ class MultiCategoryDiagnosis {
         watering,
       ];
 
+  /// Active v1 categories (hides pest/insect capability from visible UI unless detected)
+  List<CategoryDiagnosisItem> get activeV1Categories =>
+      orderedBySeverity.where((item) => item.id != 'pest_insect' || item.isDetected).toList();
+
   int get activeThreatCount =>
       orderedBySeverity.where((item) => item.isDetected).length;
 
@@ -1142,11 +1196,26 @@ class MultiCategoryDiagnosis {
         orElse: () => microorganism,
       );
 
-  factory MultiCategoryDiagnosis.healthyClear() => MultiCategoryDiagnosis(
-        microorganism: CategoryDiagnosisItem.clearMicroorganism(),
-        pestInsect: CategoryDiagnosisItem.clearPestInsect(),
-        rust: CategoryDiagnosisItem.clearRust(),
-        watering: CategoryDiagnosisItem.clearWatering(),
+  factory MultiCategoryDiagnosis.healthyClear({
+    Map<String, String> categoryComments = const {},
+    Map<String, String> categoryVisuals = const {},
+  }) => MultiCategoryDiagnosis(
+        microorganism: CategoryDiagnosisItem.clearMicroorganism(
+          summary: categoryComments['microorganism'],
+          visualBase64: categoryVisuals['microorganism'] ?? categoryVisuals['healthy'],
+        ),
+        pestInsect: CategoryDiagnosisItem.clearPestInsect(
+          summary: categoryComments['pest_insect'],
+          visualBase64: categoryVisuals['pest_insect'],
+        ),
+        rust: CategoryDiagnosisItem.clearRust(
+          summary: categoryComments['rust'],
+          visualBase64: categoryVisuals['rust'] ?? categoryVisuals['healthy'],
+        ),
+        watering: CategoryDiagnosisItem.clearWatering(
+          summary: categoryComments['watering'],
+          visualBase64: categoryVisuals['watering'] ?? categoryVisuals['healthy'],
+        ),
       );
 
   factory MultiCategoryDiagnosis.fromJson(
@@ -1159,10 +1228,16 @@ class MultiCategoryDiagnosis {
     required List<CoAlert> coAlerts,
     required List<PredictionItem> predictions,
     required AbioticInfo? abiotic,
+    List<SymptomDetection> detections = const [],
+    Map<String, String> categoryComments = const {},
+    Map<String, String> categoryVisuals = const {},
   }) {
     // Top-level priority: If primary diagnosis is explicitly healthy, return all-clear scorecard
     if (diagnosis.isHealthy || diagnosis.conditionName.toLowerCase().contains('healthy')) {
-      return MultiCategoryDiagnosis.healthyClear();
+      return MultiCategoryDiagnosis.healthyClear(
+        categoryComments: categoryComments,
+        categoryVisuals: categoryVisuals,
+      );
     }
 
     if (json != null &&
@@ -1171,10 +1246,26 @@ class MultiCategoryDiagnosis {
         json['rust'] is Map<String, dynamic> &&
         json['watering'] is Map<String, dynamic>) {
       return MultiCategoryDiagnosis(
-        microorganism: CategoryDiagnosisItem.fromJson(json['microorganism'] as Map<String, dynamic>),
-        pestInsect: CategoryDiagnosisItem.fromJson(json['pest_insect'] as Map<String, dynamic>),
-        rust: CategoryDiagnosisItem.fromJson(json['rust'] as Map<String, dynamic>),
-        watering: CategoryDiagnosisItem.fromJson(json['watering'] as Map<String, dynamic>),
+        microorganism: CategoryDiagnosisItem.fromJson(
+          json['microorganism'] as Map<String, dynamic>,
+          overrideSummary: categoryComments['microorganism'],
+          overrideVisualBase64: categoryVisuals['microorganism'],
+        ),
+        pestInsect: CategoryDiagnosisItem.fromJson(
+          json['pest_insect'] as Map<String, dynamic>,
+          overrideSummary: categoryComments['pest_insect'],
+          overrideVisualBase64: categoryVisuals['pest_insect'],
+        ),
+        rust: CategoryDiagnosisItem.fromJson(
+          json['rust'] as Map<String, dynamic>,
+          overrideSummary: categoryComments['rust'],
+          overrideVisualBase64: categoryVisuals['rust'],
+        ),
+        watering: CategoryDiagnosisItem.fromJson(
+          json['watering'] as Map<String, dynamic>,
+          overrideSummary: categoryComments['watering'],
+          overrideVisualBase64: categoryVisuals['watering'],
+        ),
       );
     }
 
@@ -1187,6 +1278,9 @@ class MultiCategoryDiagnosis {
       coAlerts: coAlerts,
       predictions: predictions,
       abiotic: abiotic,
+      detections: detections,
+      categoryComments: categoryComments,
+      categoryVisuals: categoryVisuals,
     );
   }
 
@@ -1199,6 +1293,9 @@ class MultiCategoryDiagnosis {
     required List<CoAlert> coAlerts,
     required List<PredictionItem> predictions,
     required AbioticInfo? abiotic,
+    List<SymptomDetection> detections = const [],
+    Map<String, String> categoryComments = const {},
+    Map<String, String> categoryVisuals = const {},
   }) {
     final condLower = diagnosis.conditionName.toLowerCase();
     final catLower = diagnosis.category.toLowerCase();
@@ -1206,7 +1303,10 @@ class MultiCategoryDiagnosis {
     final isExplicitlyHealthy = diagnosis.isHealthy || condLower.contains('healthy');
 
     if (isExplicitlyHealthy) {
-      return MultiCategoryDiagnosis.healthyClear();
+      return MultiCategoryDiagnosis.healthyClear(
+        categoryComments: categoryComments,
+        categoryVisuals: categoryVisuals,
+      );
     }
 
     // Botanical Prior: Taxa with natural red/pink/anthocyanin pigmentation or immune to rust
@@ -1409,11 +1509,16 @@ class MultiCategoryDiagnosis {
     }
 
     // -------------------------------------------------------------------------
-    // CATEGORY 3 (RANK 3 - MODERATE SEVERITY): RUST FUNGAL INFECTION
+    // CATEGORY 3 (RANK 3 - MODERATE SEVERITY): DARK SPOTS & NECROSIS
     // -------------------------------------------------------------------------
     final isRustPrimary = condLower.contains('rust') ||
+        condLower.contains('dark_spots') ||
+        condLower.contains('spot') ||
+        condLower.contains('blight') ||
+        condLower.contains('scab') ||
         topPredName.contains('rust') ||
-        topPredClass.contains('rust');
+        topPredClass.contains('rust') ||
+        detections.any((d) => d.class_ == 'dark_spots_necrosis');
 
     final isRustDetected = isRustPrimary && !isExplicitlyHealthy && !isRustImmune;
 
@@ -1421,46 +1526,46 @@ class MultiCategoryDiagnosis {
     if (isRustDetected) {
       rustItem = CategoryDiagnosisItem(
         id: 'rust',
-        title: 'Rust Fungal Infection',
+        title: 'Dark Spots & Necrosis',
         severityRank: 3,
         severityRankLabel: 'Rank 3 • Moderate Severity',
         severityLevel: 'Moderate',
         isDetected: true,
-        statusLabel: 'Active Rust Pustules (Pucciniales)',
+        statusLabel: 'Active Dark Spots & Necrosis',
         confidence: diagnosis.confidence > 0 ? diagnosis.confidence : 86.0,
-        summary: 'Foliar rust infection (Pucciniales) detected. Specialized obligate fungal parasite producing raised powdery spore pustules (uredinia) that reduce photosynthesis and cause localized chlorosis.',
+        summary: 'Foliar dark spots and necrotic lesions detected. Pathological or fungal surface damage producing spots, blights, scabs, or spore pustules that impair photosynthesis and leaf tissue vitality.',
         symptoms: [
-          'Raised orange, cinnamon, or rust-brown powdery spore pustules (uredinia) on leaf undersides',
-          'Corresponding pale yellow or chlorotic flecks on the upper leaf surface',
-          'Localized foliar chlorosis, curling, and premature leaf drop',
+          'Dark necrotic spots, circular lesions, or blighted dry patches on foliage',
+          'Raised orange, cinnamon, or rust-brown powdery spore pustules or water-soaked margins',
+          'Localized foliar chlorosis, leaf curl, and premature tissue decay',
         ],
         immediateActions: [
-          'Carefully prune heavily rusted leaves directly into a plastic bag to avoid releasing airborne spores.',
-          'Cease overhead misting and leaf wetting immediately; rust spores require water films to germinate.',
-          'Wipe nearby leaves with a damp cloth to capture stray spores before they take hold.',
+          'Carefully prune heavily spotted or necrotic leaves directly into a sealed bag to prevent spread.',
+          'Cease overhead misting and leaf wetting immediately; spores and pathogens thrive in water films.',
+          'Wipe nearby leaves with a clean damp cloth to remove stray spores or pathogens.',
         ],
         organicTreatments: [
-          'Spray wettable sulfur powder spray across upper and lower foliar surfaces (stops spore germination).',
-          'Apply copper octanoate (copper soap) fungicide to inhibit fungal hyphal penetration.',
-          'Cold-pressed neem oil spray (0.5% concentration) to suffocate developing pustules.',
+          'Spray copper octanoate (copper soap) fungicide to inhibit fungal hyphal penetration and bacterial spread.',
+          'Apply wettable sulfur powder spray across upper and lower foliar surfaces.',
+          'Cold-pressed neem oil spray (0.5% concentration) to protect healthy leaf tissue.',
         ],
         chemicalTreatments: [
-          'Systemic triazole fungicide (e.g. Myclobutanil or Propiconazole) for persistent foliar rust.',
-          'Mancozeb or Chlorothalonil contact protective barrier spray.',
+          'Systemic triazole or chlorothalonil broad-spectrum protective foliar spray.',
+          'Mancozeb or copper hydroxide contact protective barrier spray.',
         ],
         prevention: [
           'Water strictly at soil base in early morning so foliage dries before nightfall.',
           'Ensure minimum 30cm spacing between plants for constant air circulation.',
           'Keep relative humidity under control and avoid dense foliage crowding.',
         ],
-        badges: ['Spore Producing', 'Foliar Pustules', 'Pruning Required'],
+        badges: ['Necrotic Lesions', 'Foliar Spots', 'Pruning Recommended'],
       );
     } else {
       rustItem = CategoryDiagnosisItem.clearRust();
     }
 
     // -------------------------------------------------------------------------
-    // CATEGORY 4 (RANK 4 - MANAGEABLE HYDRATION): UNDER / OVERWATERING
+    // CATEGORY 4 (RANK 4 - MANAGEABLE HYDRATION): DEHYDRATION / WATER STRESS
     // -------------------------------------------------------------------------
     final stype = abiotic?.stressType.toLowerCase() ?? '';
     final isUnder = !isExplicitlyHealthy && (
@@ -1488,12 +1593,12 @@ class MultiCategoryDiagnosis {
           : 'Moderate';
       waterItem = CategoryDiagnosisItem(
         id: 'watering',
-        title: 'Under / Overwatering Balance',
+        title: 'Dehydration / Water Stress',
         severityRank: 4,
         severityRankLabel: 'Rank 4 • Physiological / Manageable',
         severityLevel: sev,
         isDetected: true,
-        statusLabel: 'Underwatering • Acute Moisture Deficit',
+        statusLabel: 'Dehydration / Underwatering • Acute Moisture Deficit',
         confidence: 91.5,
         summary: 'Foliage exhibits acute moisture deficit and loss of cellular turgor. The root zone is depleted of moisture, causing leaf blade wrinkling, curled margins, and dry crispy tips.',
         symptoms: [
@@ -1525,7 +1630,7 @@ class MultiCategoryDiagnosis {
       final sev = (abiotic?.stressLevel == 'High') ? 'High' : 'Moderate';
       waterItem = CategoryDiagnosisItem(
         id: 'watering',
-        title: 'Under / Overwatering Balance',
+        title: 'Dehydration / Water Stress',
         severityRank: 4,
         severityRankLabel: 'Rank 4 • Physiological / Manageable',
         severityLevel: sev,
@@ -1562,11 +1667,21 @@ class MultiCategoryDiagnosis {
       waterItem = CategoryDiagnosisItem.clearWatering();
     }
 
+    CategoryDiagnosisItem enrich(CategoryDiagnosisItem item, String catId) {
+      final comment = categoryComments[catId];
+      final visual = categoryVisuals[catId];
+      if (comment == null && visual == null) return item;
+      return item.copyWith(
+        summary: comment ?? item.summary,
+        visualBase64: visual ?? item.visualBase64,
+      );
+    }
+
     return MultiCategoryDiagnosis(
-      microorganism: microItem,
-      pestInsect: pestItem,
-      rust: rustItem,
-      watering: waterItem,
+      microorganism: enrich(microItem, 'microorganism'),
+      pestInsect: enrich(pestItem, 'pest_insect'),
+      rust: enrich(rustItem, 'rust'),
+      watering: enrich(waterItem, 'watering'),
     );
   }
 }
@@ -1588,6 +1703,21 @@ class CategoryDiagnosisItem {
   final List<String> chemicalTreatments;
   final List<String> prevention;
   final List<String> badges;
+  final String? visualBase64;
+  final Uint8List? visualBytes;
+
+  static Uint8List? _tryDecodeBase64(String? base64Str) {
+    if (base64Str == null || base64Str.isEmpty) return null;
+    try {
+      var cleaned = base64Str;
+      if (cleaned.contains(',')) {
+        cleaned = cleaned.split(',').last;
+      }
+      return base64Decode(cleaned.trim());
+    } catch (_) {
+      return null;
+    }
+  }
 
   CategoryDiagnosisItem({
     required this.id,
@@ -1605,9 +1735,54 @@ class CategoryDiagnosisItem {
     this.chemicalTreatments = const [],
     this.prevention = const [],
     this.badges = const [],
-  });
+    this.visualBase64,
+    Uint8List? visualBytes,
+  }) : visualBytes = visualBytes ?? _tryDecodeBase64(visualBase64);
 
-  factory CategoryDiagnosisItem.clearMicroorganism() => CategoryDiagnosisItem(
+  CategoryDiagnosisItem copyWith({
+    String? id,
+    String? title,
+    int? severityRank,
+    String? severityRankLabel,
+    String? severityLevel,
+    bool? isDetected,
+    String? statusLabel,
+    double? confidence,
+    String? summary,
+    List<String>? symptoms,
+    List<String>? immediateActions,
+    List<String>? organicTreatments,
+    List<String>? chemicalTreatments,
+    List<String>? prevention,
+    List<String>? badges,
+    String? visualBase64,
+    Uint8List? visualBytes,
+  }) {
+    return CategoryDiagnosisItem(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      severityRank: severityRank ?? this.severityRank,
+      severityRankLabel: severityRankLabel ?? this.severityRankLabel,
+      severityLevel: severityLevel ?? this.severityLevel,
+      isDetected: isDetected ?? this.isDetected,
+      statusLabel: statusLabel ?? this.statusLabel,
+      confidence: confidence ?? this.confidence,
+      summary: summary ?? this.summary,
+      symptoms: symptoms ?? this.symptoms,
+      immediateActions: immediateActions ?? this.immediateActions,
+      organicTreatments: organicTreatments ?? this.organicTreatments,
+      chemicalTreatments: chemicalTreatments ?? this.chemicalTreatments,
+      prevention: prevention ?? this.prevention,
+      badges: badges ?? this.badges,
+      visualBase64: visualBase64 ?? this.visualBase64,
+      visualBytes: visualBytes ?? (visualBase64 != null ? null : this.visualBytes),
+    );
+  }
+
+  factory CategoryDiagnosisItem.clearMicroorganism({
+    String? summary,
+    String? visualBase64,
+  }) => CategoryDiagnosisItem(
         id: 'microorganism',
         title: 'Microorganism Infestation',
         severityRank: 1,
@@ -1616,7 +1791,7 @@ class CategoryDiagnosisItem {
         isDetected: false,
         statusLabel: 'Clear • No Microbial Pathogens',
         confidence: 96.5,
-        summary: 'No active bacterial leaf spot, fungal blights, soft rot, powdery mildew mycelium, or viral lesions identified on foliar surfaces.',
+        summary: summary ?? 'No active bacterial leaf spot, fungal blights, soft rot, powdery mildew mycelium, or viral lesions identified on foliar surfaces.',
         symptoms: const [
           'Uniform leaf lamina with intact cuticle wax barrier.',
           'No water-soaked margins, target rings, or bacterial ooze.',
@@ -1634,9 +1809,13 @@ class CategoryDiagnosisItem {
           'Water strictly at soil level and ensure adequate room ventilation.',
         ],
         badges: const ['Clean Epidermis', 'Pathogen-Free'],
+        visualBase64: visualBase64,
       );
 
-  factory CategoryDiagnosisItem.clearPestInsect() => CategoryDiagnosisItem(
+  factory CategoryDiagnosisItem.clearPestInsect({
+    String? summary,
+    String? visualBase64,
+  }) => CategoryDiagnosisItem(
         id: 'pest_insect',
         title: 'Pest & Insect Infestation',
         severityRank: 2,
@@ -1645,7 +1824,7 @@ class CategoryDiagnosisItem {
         isDetected: false,
         statusLabel: 'Clear • No Active Pests',
         confidence: 95.0,
-        summary: 'No sap-sucking insects, webbing, scale armor shells, mealybug wax clusters, or chewing bite perforations detected on foliage.',
+        summary: summary ?? 'No sap-sucking insects, webbing, scale armor shells, mealybug wax clusters, or chewing bite perforations detected on foliage.',
         symptoms: const [
           'Intact leaf margins and unblemished foliar surfaces.',
           'No sticky honeydew, webbing, or crawling nymphs observed.',
@@ -1663,24 +1842,28 @@ class CategoryDiagnosisItem {
           'Maintain balanced ambient humidity to discourage spider mite reproduction.',
         ],
         badges: const ['Pest-Free', 'Optimal Vigor'],
+        visualBase64: visualBase64,
       );
 
-  factory CategoryDiagnosisItem.clearRust() => CategoryDiagnosisItem(
+  factory CategoryDiagnosisItem.clearRust({
+    String? summary,
+    String? visualBase64,
+  }) => CategoryDiagnosisItem(
         id: 'rust',
-        title: 'Rust Fungal Infection',
+        title: 'Dark Spots & Necrosis',
         severityRank: 3,
         severityRankLabel: 'Rank 3 • Moderate Severity',
         severityLevel: 'Optimal',
         isDetected: false,
-        statusLabel: 'Clear • No Rust Pustules',
+        statusLabel: 'Clear • No Necrotic Lesions',
         confidence: 98.0,
-        summary: 'No orange, cinnamon, or brown Pucciniales spore pustules, uredinia clusters, or localized rust chlorosis detected.',
+        summary: summary ?? 'No necrotic foliar lesions, dark spots, blights, scabs, or fungal rust pustules detected.',
         symptoms: const [
-          'Clean foliar undersides with smooth texture and uniform pigmentation.',
-          'No powdery spore dust or chlorotic spore flecking.',
+          'Clean foliar surface with smooth texture and uniform pigmentation.',
+          'No necrotic spotting, blight margins, or fungal pustules.',
         ],
         immediateActions: const [
-          'Keep foliar canopy dry to maintain high resistance against fungal spores.',
+          'Keep foliar canopy dry to maintain high natural resistance against pathogens.',
         ],
         organicTreatments: const [
           'No fungicidal treatments required.',
@@ -1691,19 +1874,23 @@ class CategoryDiagnosisItem {
         prevention: const [
           'Avoid overhead spraying; ensure continuous gentle room airflow.',
         ],
-        badges: const ['Pustule-Free', 'Zero Spores'],
+        badges: const ['Spot-Free', 'Healthy Tissue'],
+        visualBase64: visualBase64,
       );
 
-  factory CategoryDiagnosisItem.clearWatering() => CategoryDiagnosisItem(
+  factory CategoryDiagnosisItem.clearWatering({
+    String? summary,
+    String? visualBase64,
+  }) => CategoryDiagnosisItem(
         id: 'watering',
-        title: 'Under / Overwatering Balance',
+        title: 'Dehydration / Water Stress',
         severityRank: 4,
         severityRankLabel: 'Rank 4 • Physiological / Manageable',
         severityLevel: 'Optimal',
         isDetected: false,
-        statusLabel: 'Optimal • Balanced Soil Hydration',
+        statusLabel: 'Optimal • Balanced Hydration',
         confidence: 94.5,
-        summary: 'Foliage demonstrates ideal cellular turgidity and water balance. No symptoms of drought wilting, desiccation, or waterlogged edema detected.',
+        summary: summary ?? 'Foliage demonstrates ideal cellular turgidity and water balance. No symptoms of drought desiccation or waterlogged edema detected.',
         symptoms: const [
           'Firm, upright leaf blades with natural spring and vibrant luster.',
           'Healthy foliar hydration without crispy tips or translucent water-soaked spots.',
@@ -1721,9 +1908,15 @@ class CategoryDiagnosisItem {
           'Adhere to recommended species moisture threshold and monitor with IoT probe.',
         ],
         badges: const ['Optimal Turgor', 'Hydration Equilibrium'],
+        visualBase64: visualBase64,
       );
 
-  factory CategoryDiagnosisItem.fromJson(Map<String, dynamic> json) {
+  factory CategoryDiagnosisItem.fromJson(
+    Map<String, dynamic> json, {
+    String? overrideSummary,
+    String? overrideVisualBase64,
+  }) {
+    final rawVisual = overrideVisualBase64 ?? json['visual_base64']?.toString();
     return CategoryDiagnosisItem(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
@@ -1733,13 +1926,16 @@ class CategoryDiagnosisItem {
       isDetected: json['is_detected'] as bool? ?? false,
       statusLabel: json['status_label']?.toString() ?? '',
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.0,
-      summary: json['summary']?.toString() ?? '',
+      summary: (overrideSummary != null && overrideSummary.isNotEmpty)
+          ? overrideSummary
+          : (json['summary']?.toString() ?? ''),
       symptoms: (json['symptoms'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       immediateActions: (json['immediate_actions'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       organicTreatments: (json['organic_treatments'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       chemicalTreatments: (json['chemical_treatments'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       prevention: (json['prevention'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       badges: (json['badges'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      visualBase64: rawVisual,
     );
   }
 
@@ -1760,6 +1956,7 @@ class CategoryDiagnosisItem {
       'chemical_treatments': chemicalTreatments,
       'prevention': prevention,
       'badges': badges,
+      if (visualBase64 != null) 'visual_base64': visualBase64,
     };
   }
 

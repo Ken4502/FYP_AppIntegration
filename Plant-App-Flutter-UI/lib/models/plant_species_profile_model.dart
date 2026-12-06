@@ -3,12 +3,25 @@ import 'package:urbangreen/data/flora_250_data.dart';
 /// Model representing botanical care profiles for plant species.
 /// Used to auto-tailor IoT moisture thresholds and watering parameters.
 class PlantSpeciesProfile {
+  /// Uniform moisture spectrum thresholds across all species:
+  /// - 0% to 9%: Wilting
+  /// - 10% to 24%: Thirsty
+  /// - 25% to 79%: Optimal
+  /// - 80% to 100%: Overwater
+  static const int kWiltingMax = 9;
+  static const int kThirstyMin = 10;
+  static const int kThirstyMax = 24;
+  static const int kOptimalMin = 25;
+  static const int kOptimalMax = 79;
+  static const int kOverwaterMin = 80;
+
   final String speciesName;
   final String category;
-  final int lowMoistureThreshold;  // % that triggers watering (Optimal Min)
-  final int highMoistureThreshold; // % that stops watering (Optimal Max)
-  final int criticalMinMoisture;   // % below which critical wilting/root desiccation occurs
-  final int overwaterMaxMoisture;  // % above which root rot and oxygen deprivation occur
+  final int lowMoistureThreshold;  // 25 (% that triggers thirsty watering)
+  final int highMoistureThreshold; // 79 (% upper optimal boundary)
+  final int criticalMinMoisture;   // 10 (% below which wilting occurs, i.e. 0-9%)
+  final int overwaterMaxMoisture;  // 80 (% at or above which overwatering occurs, i.e. 80-100%)
+  final bool? _isIndoorOnly;
   final String recommendedCycle;
   final String sunlight;
   final String careSummary;
@@ -16,28 +29,78 @@ class PlantSpeciesProfile {
   const PlantSpeciesProfile({
     required this.speciesName,
     required this.category,
-    required this.lowMoistureThreshold,
-    required this.highMoistureThreshold,
+    int? lowMoistureThreshold,
+    int? highMoistureThreshold,
     int? criticalMinMoisture,
     int? overwaterMaxMoisture,
+    bool? isIndoorOnly,
     required this.recommendedCycle,
     required this.sunlight,
     required this.careSummary,
-  })  : criticalMinMoisture = criticalMinMoisture ?? (lowMoistureThreshold > 18 ? lowMoistureThreshold - 10 : 10),
-        overwaterMaxMoisture = overwaterMaxMoisture ?? (highMoistureThreshold + 12);
+  })  : lowMoistureThreshold = kOptimalMin,
+        highMoistureThreshold = kOptimalMax,
+        criticalMinMoisture = 10,
+        overwaterMaxMoisture = kOverwaterMin,
+        _isIndoorOnly = isIndoorOnly;
 
-  /// Widened optimal water level threshold:
-  /// Takes half of the thirsty threshold (span between criticalMinMoisture and lowMoistureThreshold)
-  /// and includes it into the optimal state instead, rounded off to the nearest 5%.
-  int get optimalMinMoisture {
-    final int thirstySpan = lowMoistureThreshold - criticalMinMoisture;
-    if (thirstySpan <= 2) return lowMoistureThreshold;
-    final double rawMid = criticalMinMoisture + (thirstySpan / 2.0);
-    final int rounded = (rawMid / 5.0).round() * 5;
-    return rounded.clamp(criticalMinMoisture + 1, lowMoistureThreshold);
+  bool get isIndoorOnly => _isIndoorOnly ?? isSpeciesIndoorOnly(speciesName: speciesName, category: category);
+
+  int get optimalMinMoisture => kOptimalMin;
+  int get optimalMaxMoisture => kOptimalMax;
+
+  /// Botanical classification helper: identifies plants that must remain indoors
+  /// and cannot tolerate heavy rain or overflow.
+  static bool isSpeciesIndoorOnly({required String speciesName, String? category}) {
+    final lowerName = speciesName.toLowerCase();
+    final lowerCat = (category ?? '').toLowerCase();
+
+    // 1. All Succulents and Cacti: extreme root rot sensitivity to rain overflow
+    if (lowerCat.contains('succulent') ||
+        lowerCat.contains('cacti') ||
+        lowerName.contains('cactus') ||
+        lowerName.contains('cacti') ||
+        lowerName.contains('succulent') ||
+        lowerName.contains('sansevieria') ||
+        lowerName.contains('snake plant') ||
+        lowerName.contains('aloe') ||
+        lowerName.contains('haworthia') ||
+        lowerName.contains('echeveria') ||
+        lowerName.contains('crassula') ||
+        lowerName.contains('jade plant') ||
+        lowerName.contains('kalanchoe') ||
+        lowerName.contains('sedum') ||
+        lowerName.contains('lithops') ||
+        lowerName.contains('zz plant') ||
+        lowerName.contains('zamioculcas')) {
+      return true;
+    }
+
+    // 2. Sensitive indoor houseplants and tropicals prone to crown rot, foliar fungal rot, or waterlogging
+    if (lowerName.contains('aglaonema') ||
+        lowerName.contains('chinese evergreen') ||
+        lowerName.contains('african violet') ||
+        lowerName.contains('saintpaulia') ||
+        lowerName.contains('calathea') ||
+        lowerName.contains('maranta') ||
+        lowerName.contains('prayer plant') ||
+        lowerName.contains('ctenanthe') ||
+        lowerName.contains('stromanthe') ||
+        lowerName.contains('begonia') ||
+        lowerName.contains('orchid') ||
+        lowerName.contains('phalaenopsis') ||
+        lowerName.contains('peperomia') ||
+        lowerName.contains('anthurium') ||
+        lowerName.contains('spathiphyllum') ||
+        lowerName.contains('peace lily') ||
+        lowerName.contains('ficus lyrata') ||
+        lowerName.contains('fiddle leaf') ||
+        lowerName.contains('maidenhair') ||
+        lowerName.contains('adiantum')) {
+      return true;
+    }
+
+    return false;
   }
-
-  int get optimalMaxMoisture => highMoistureThreshold;
 
   /// Comprehensive botanical species dictionary
   static final Map<String, PlantSpeciesProfile> profiles = {
@@ -48,7 +111,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 15,
       highMoistureThreshold: 28,
       criticalMinMoisture: 10,
-      overwaterMaxMoisture: 36,
+      overwaterMaxMoisture: 56,
       recommendedCycle: 'Allow soil to dry out deeply between cycles (10-14 days)',
       sunlight: 'Low to bright indirect light',
       careSummary: 'Tolerates low moisture; excess water causes root rot.',
@@ -59,7 +122,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 15,
       highMoistureThreshold: 32,
       criticalMinMoisture: 10,
-      overwaterMaxMoisture: 38,
+      overwaterMaxMoisture: 58,
       recommendedCycle: 'Deep soaking every 2-3 weeks',
       sunlight: 'Bright direct to indirect sunlight',
       careSummary: 'Requires well-draining soil and dry intervals.',
@@ -70,7 +133,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 12,
       highMoistureThreshold: 26,
       criticalMinMoisture: 8,
-      overwaterMaxMoisture: 32,
+      overwaterMaxMoisture: 52,
       recommendedCycle: 'Monthly watering or when fully parched',
       sunlight: 'Full direct sunlight',
       careSummary: 'Very low water requirements; extreme drought adapted.',
@@ -81,7 +144,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 15,
       highMoistureThreshold: 30,
       criticalMinMoisture: 10,
-      overwaterMaxMoisture: 38,
+      overwaterMaxMoisture: 58,
       recommendedCycle: 'Allow soil to completely dry out; water every 2-3 weeks',
       sunlight: 'Low to moderate indirect light',
       careSummary: 'Underground rhizomes store water; highly sensitive to overwatering.',
@@ -94,7 +157,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 32,
       highMoistureThreshold: 56,
       criticalMinMoisture: 22,
-      overwaterMaxMoisture: 68,
+      overwaterMaxMoisture: 88,
       recommendedCycle: 'Keep soil evenly moist, water every 5-7 days',
       sunlight: 'Medium to bright indirect light',
       careSummary: 'Loves consistent mild dampness without waterlogging.',
@@ -105,7 +168,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 38,
       highMoistureThreshold: 62,
       criticalMinMoisture: 30,
-      overwaterMaxMoisture: 75,
+      overwaterMaxMoisture: 95,
       recommendedCycle: 'Water as soon as topsoil begins drying (every 4-5 days)',
       sunlight: 'Low to medium indirect light',
       careSummary: 'Highly sensitive to under-watering; foliage wilts quickly below 30%.',
@@ -116,7 +179,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 42,
       highMoistureThreshold: 68,
       criticalMinMoisture: 34,
-      overwaterMaxMoisture: 80,
+      overwaterMaxMoisture: 100,
       recommendedCycle: 'Maintain continuous moisture, mist frequently',
       sunlight: 'Filtered shade / indirect light',
       careSummary: 'Roots must never dry out completely; brown fronds occur below 34%.',
@@ -129,7 +192,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 30,
       highMoistureThreshold: 55,
       criticalMinMoisture: 22,
-      overwaterMaxMoisture: 68,
+      overwaterMaxMoisture: 88,
       recommendedCycle: 'Water every 3-4 days when soil feels dry to touch',
       sunlight: 'Full sun (6+ hours daily)',
       careSummary: 'Fast-growing herb needing regular hydration.',
@@ -140,7 +203,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 32,
       highMoistureThreshold: 58,
       criticalMinMoisture: 24,
-      overwaterMaxMoisture: 70,
+      overwaterMaxMoisture: 90,
       recommendedCycle: 'Consistent deep watering during fruit development',
       sunlight: 'Full direct sun',
       careSummary: 'Irregular watering can cause blossom end rot.',
@@ -153,7 +216,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 24,
       highMoistureThreshold: 48,
       criticalMinMoisture: 16,
-      overwaterMaxMoisture: 60,
+      overwaterMaxMoisture: 80,
       recommendedCycle: 'Water every 7-10 days',
       sunlight: 'Low to moderate indirect light',
       careSummary: 'Hardy and forgiving; tolerates slight underwatering.',
@@ -164,7 +227,7 @@ class PlantSpeciesProfile {
       lowMoistureThreshold: 26,
       highMoistureThreshold: 46,
       criticalMinMoisture: 18,
-      overwaterMaxMoisture: 58,
+      overwaterMaxMoisture: 78,
       recommendedCycle: 'Water every 7-10 days when top 2 inches feel dry',
       sunlight: 'Bright filtered sunlight',
       careSummary: 'Sensitive to overwatering; drops leaves if waterlogged.',
@@ -178,7 +241,7 @@ class PlantSpeciesProfile {
     lowMoistureThreshold: 26,
     highMoistureThreshold: 48,
     criticalMinMoisture: 18,
-    overwaterMaxMoisture: 62,
+    overwaterMaxMoisture: 82,
     recommendedCycle: 'Water weekly when top 2 inches dry out',
     sunlight: 'Moderate indirect light',
     careSummary: 'Balanced threshold calibration suitable for most indoor potted plants.',

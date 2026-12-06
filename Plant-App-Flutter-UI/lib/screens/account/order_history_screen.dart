@@ -399,7 +399,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (context) => OrderHistoryDetailScreen(order: order),
+                  builder: (context) => OrderHistoryDetailScreen(
+                    order: order,
+                    orderId: order.id,
+                  ),
                 ),
               );
             },
@@ -449,6 +452,35 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                       ),
                     ],
                   ),
+                  if (order.trackingNumber != null && order.trackingNumber!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1E3A2F) : const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF2E7D32) : const Color(0xFFA5D6A7),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.local_shipping_rounded, size: 13, color: isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32)),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Tracking: ${order.trackingNumber}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFF81C784) : const Color(0xFF1B5E20),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
 
                   // Item preview summary

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:urbangreen/components/standard_app_bar.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/services/user_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class ChangeUsernameScreen extends StatefulWidget {
   final String? currentUsername;
@@ -132,15 +133,10 @@ class _ChangeUsernameScreenState extends State<ChangeUsernameScreen> {
                         prefixIcon: Icon(Icons.person_outline),
                         hintText: "e.g. botanist_jane",
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Please enter a username';
-                        }
-                        if (value.trim().length < 3) {
-                          return 'Username must be at least 3 characters';
-                        }
-                        return null;
-                      },
+                      validator: (value) => FormValidators.validateUsername(
+                        value,
+                        currentUsername: widget.currentUsername,
+                      ),
                     ),
                   ],
                 ),

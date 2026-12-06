@@ -31,86 +31,87 @@ class OrderHistoryDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = context.isDarkMode;
-    if (order != null) {
-      return _buildContent(context, order!);
-    }
+    final targetOrderId = orderId ?? order?.id ?? '';
 
-    // Direct query to Firebase Cloud Firestore if only orderId is provided
-    return FutureBuilder<OrderModel?>(
-      future: OrderService().getOrderById(orderId!),
+    // Real-time live Firestore Stream: automatically updates whenever the Admin
+    // changes delivery status, adds courier tracking number, or adds delivery notes!
+    return StreamBuilder<OrderModel?>(
+      initialData: order,
+      stream: OrderService().getOrderStream(targetOrderId, userId: order?.userId),
       builder: (context, snapshot) {
+        final currentOrder = snapshot.data ?? order;
+
+        if (currentOrder != null) {
+          return _buildContent(context, currentOrder);
+        }
+
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Scaffold(
             backgroundColor: isDark ? kDarkBackgroundColor : kBackgroundColor,
-            appBar: StandardAppBar(title: 'Order $orderId', toolbarHeight: 68),
+            appBar: StandardAppBar(title: 'Order $targetOrderId', toolbarHeight: 68),
             body: const Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
-                  Text('Retrieving order from Firebase...', style: TextStyle(color: Colors.grey, fontSize: 13)),
+                  Text('Retrieving live order status from Firebase...', style: TextStyle(color: Colors.grey, fontSize: 13)),
                 ],
               ),
             ),
           );
         }
 
-        final fetchedOrder = snapshot.data;
-        if (snapshot.hasError || fetchedOrder == null) {
-          final errorDetails = snapshot.hasError
-              ? OrderService.formatDatabaseError(snapshot.error, 'orders/$orderId')
-              : 'Order record #$orderId could not be located in your Firebase Firestore database.';
+        final errorDetails = snapshot.hasError
+            ? OrderService.formatDatabaseError(snapshot.error, 'orders/$targetOrderId')
+            : 'Order record #$targetOrderId could not be located in your Firebase Firestore database.';
 
-          return Scaffold(
-            backgroundColor: isDark ? kDarkBackgroundColor : kBackgroundColor,
-            appBar: StandardAppBar(title: 'Order $orderId', toolbarHeight: 68),
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(28.0),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.search_off_rounded, size: 72, color: Colors.orange.shade800),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Unable to Query Firebase Order',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? kDarkTextPrimary : kTextPrimary,
-                      ),
-                      textAlign: TextAlign.center,
+        return Scaffold(
+          backgroundColor: isDark ? kDarkBackgroundColor : kBackgroundColor,
+          appBar: StandardAppBar(title: 'Order $targetOrderId', toolbarHeight: 68),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.search_off_rounded, size: 72, color: Colors.orange.shade800),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Unable to Query Firebase Order',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? kDarkTextPrimary : kTextPrimary,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      errorDetails,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: isDark ? kDarkTextSecondary : Colors.grey.shade700,
-                        height: 1.4,
-                      ),
-                      textAlign: TextAlign.center,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    errorDetails,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? kDarkTextSecondary : Colors.grey.shade700,
+                      height: 1.4,
                     ),
-                    const SizedBox(height: 24),
-                    ElevatedButton.icon(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white, size: 18),
-                      label: const Text('Return to Order History', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kPrimaryColor,
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.arrow_back, color: Colors.white, size: 18),
+                    label: const Text('Return to Order History', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kPrimaryColor,
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          );
-        }
-
-        return _buildContent(context, fetchedOrder);
+          ),
+        );
       },
     );
   }
@@ -136,9 +137,17 @@ class OrderHistoryDetailScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Status Tracking Timeline
-            _buildStatusTracker(context, order.status),
-            const SizedBox(height: 20),
+            // Status Tracking Timeline (Live synced with Admin)
+            _buildStatusTracker(context, order),
+            const SizedBox(height: 16),
+
+            // Live Courier Fulfillment & Tracking Card (Reflects Admin Updates)
+            if ((order.trackingNumber != null && order.trackingNumber!.trim().isNotEmpty) ||
+                (order.deliveryNotes != null && order.deliveryNotes!.trim().isNotEmpty) ||
+                order.lastUpdated != null) ...[
+              _buildDeliveryTrackingCard(context, order),
+              const SizedBox(height: 16),
+            ],
 
             // Order Metadata
             Card(
@@ -381,6 +390,12 @@ class OrderHistoryDetailScreen extends StatelessWidget {
                   receipt.writeln('Order ID: ${order.id}');
                   receipt.writeln('Date: ${_formatDate(order.createdAt)}');
                   receipt.writeln('Status: ${order.status}');
+                  if (order.trackingNumber != null && order.trackingNumber!.trim().isNotEmpty) {
+                    receipt.writeln('Tracking #: ${order.trackingNumber}');
+                  }
+                  if (order.deliveryNotes != null && order.deliveryNotes!.trim().isNotEmpty) {
+                    receipt.writeln('Delivery Notes: ${order.deliveryNotes}');
+                  }
                   receipt.writeln('Payment: ${order.paymentMethod}');
                   receipt.writeln('Address: ${order.formattedAddress}');
                   receipt.writeln('------------------------------');
@@ -473,9 +488,9 @@ class OrderHistoryDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildStatusTracker(BuildContext context, String currentStatus) {
+  Widget _buildStatusTracker(BuildContext context, OrderModel order) {
     final isDark = context.isDarkMode;
-    final statusLower = currentStatus.toLowerCase();
+    final statusLower = order.status.toLowerCase();
 
     if (statusLower == 'cancelled') {
       return Container(
@@ -573,6 +588,208 @@ class OrderHistoryDetailScreen extends StatelessWidget {
             ],
           );
         }),
+      ),
+    );
+  }
+
+  Widget _buildDeliveryTrackingCard(BuildContext context, OrderModel order) {
+    final isDark = context.isDarkMode;
+    final theme = Theme.of(context);
+    final hasTracking = order.trackingNumber != null && order.trackingNumber!.trim().isNotEmpty;
+    final hasNotes = order.deliveryNotes != null && order.deliveryNotes!.trim().isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF162A22) : const Color(0xFFF1F8F5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2E7D32) : const Color(0xFFA5D6A7),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1B5E20) : const Color(0xFFC8E6C9),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.local_shipping_rounded,
+                  color: isDark ? const Color(0xFFA5D6A7) : const Color(0xFF1B5E20),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Fulfillment & Courier Tracking',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: isDark ? kDarkTextPrimary : kTextPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Live sync with UrbanGreen Fulfillment Dispatch',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? kDarkTextSecondary : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF2E7D32) : const Color(0xFF43A047),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.sync_rounded, color: Colors.white, size: 12),
+                    SizedBox(width: 4),
+                    Text(
+                      'Live',
+                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (hasTracking) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? kDarkCardColor : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: isDark ? kDarkBorderSubtle : Colors.grey.shade300),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'WAYBILL / TRACKING NUMBER',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.5,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        SelectableText(
+                          order.trackingNumber!,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.primary,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.copy_rounded, size: 14),
+                    label: const Text('Copy', style: TextStyle(fontSize: 12)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kPrimaryColor,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: order.trackingNumber!));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('📦 Tracking number "${order.trackingNumber}" copied!'),
+                          backgroundColor: kPrimaryColor,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (hasNotes) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? kDarkCardColor : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: isDark ? kDarkBorderSubtle : Colors.grey.shade300),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.notes_rounded, size: 18, color: Colors.blueGrey),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Courier / Delivery Instructions',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          order.deliveryNotes!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark ? kDarkTextPrimary : kTextPrimary,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (order.lastUpdated != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.history_toggle_off_rounded, size: 13, color: isDark ? kDarkTextSecondary : Colors.grey.shade600),
+                const SizedBox(width: 5),
+                Text(
+                  'Fulfillment status updated: ${_formatDate(order.lastUpdated)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark ? kDarkTextSecondary : Colors.grey.shade600,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

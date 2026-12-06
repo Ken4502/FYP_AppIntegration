@@ -62,6 +62,15 @@ class PlantService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears in-memory plants for test isolation
+  @visibleForTesting
+  void clearGarden() {
+    _plants.clear();
+    _isLoaded = true;
+    _saveToStorageLocallyOnly();
+    notifyListeners();
+  }
+
   /// Load plants for a specific authenticated user from local storage and Firestore
   Future<void> loadForUser(String uid) async {
     _currentUserId = uid;
@@ -282,6 +291,14 @@ class PlantService extends ChangeNotifier {
             'linkedPlantImage': plant.imageUrl,
             'isIndoor': plant.isIndoor,
             'environment': plant.environment,
+            'customCriticalMinMoisture': plant.customCriticalMinMoisture,
+            'customOptimalMinMoisture': plant.customOptimalMinMoisture,
+            'customOptimalMaxMoisture': plant.customOptimalMaxMoisture,
+            'customOverwaterMaxMoisture': plant.customOverwaterMaxMoisture,
+            'lowThreshold': plant.optimalMinMoisture,
+            'lowMoistureThreshold': plant.optimalMinMoisture,
+            'highThreshold': plant.optimalMaxMoisture,
+            'highMoistureThreshold': plant.optimalMaxMoisture,
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true)).catchError((e) {
             debugPrint('Error syncing plant metadata to iot_devices: $e');

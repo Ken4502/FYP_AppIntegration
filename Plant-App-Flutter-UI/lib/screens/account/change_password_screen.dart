@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:urbangreen/components/standard_app_bar.dart';
 import 'package:urbangreen/constants.dart';
 import 'package:urbangreen/services/auth_service.dart';
+import 'package:urbangreen/utils/form_validators.dart';
 
 class ChangePasswordScreen extends StatefulWidget {
   const ChangePasswordScreen({super.key});
@@ -143,12 +144,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                           onPressed: () => setState(() => _obscureOld = !_obscureOld),
                         ),
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter your current password';
-                        }
-                        return null;
-                      },
+                      validator: FormValidators.validatePassword,
                     ),
                     const SizedBox(height: 16),
                     TextFormField(
@@ -163,15 +159,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                           onPressed: () => setState(() => _obscureNew = !_obscureNew),
                         ),
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter a new password';
-                        }
-                        if (value.length < 6) {
-                          return 'Password must be at least 6 characters long';
-                        }
-                        return null;
-                      },
+                      validator: (value) => FormValidators.validateNewPassword(value, _oldPasswordController.text),
                     ),
                     const SizedBox(height: 16),
                     TextFormField(
@@ -186,15 +174,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                           onPressed: () => setState(() => _obscureRetype = !_obscureRetype),
                         ),
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please retype your new password';
-                        }
-                        if (value != _newPasswordController.text) {
-                          return 'Passwords do not match';
-                        }
-                        return null;
-                      },
+                      validator: (value) => FormValidators.validateConfirmPassword(value, _newPasswordController.text),
                     ),
                   ],
                 ),

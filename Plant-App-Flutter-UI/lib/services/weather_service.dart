@@ -73,6 +73,16 @@ class WeatherData {
 
   bool get isRainGuardActive => isRaining || precipitationProbability >= 60 || rainAmount > 0.5;
 
+  /// Whether today's weather forecast indicates incoming or active rainfall
+  bool get willRainToday =>
+      isRaining ||
+      precipitationProbability >= 30 ||
+      rainAmount > 0.0 ||
+      isRainGuardActive ||
+      weatherCondition.toLowerCase().contains('rain') ||
+      weatherCondition.toLowerCase().contains('drizzle') ||
+      weatherCondition.toLowerCase().contains('thunderstorm');
+
   String get rainGuardMessage {
     if (isRaining) {
       return '🌧️ Active Rain ($rainAmount mm) • Auto-Watering Suspended to Prevent Overwatering';
